@@ -17,3 +17,4 @@ data/
 experiments-out/
 *.log
 .env
+*.tsbuildinfo

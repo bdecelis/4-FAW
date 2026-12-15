@@ -1,0 +1,167 @@
+"""Adapter for ACE Music V1 Flash's local service.
+
+Flash runs as its own service (`acemusic service start`, or the desktop app), on
+http://127.0.0.1:23765 by default. It renders a whole mixed song; given an ABC score
+in the `score` field, it follows that score's melody, chords, tempo, key and metre.
+
+Flow: POST /api/sessions -> poll GET /api/sessions/{id} until status is "complete"
+-> GET /api/sessions/{id}/wav. Field names follow docs/API.md in the
+ACE-Music-V1-Flash repository (read 15 Dec 2026); not yet checked against a live service.
+
+Licence: the weights are under the ACE Music v1 Flash Community License (see the
+registry entry "ace-music-v1-flash"). Fine for personal tests; a shared or sold music
+app needs a separate written licence from ACE Music.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import httpx
+
+from .. import audio as au
+from ..config import Settings
+from ..project_store import Grid
+from .base import GenResult, Progress
+
+MODEL_ID = "ace-music-v1-flash"
+DONE = "complete"
+FAILED = {"failed", "stopped"}
+
+
+class FlashError(RuntimeError):
+    pass
+
+
+class FlashModel:
+    MODEL_ID = MODEL_ID
+
+    def __init__(self, settings: Settings, client: httpx.Client | None = None, poll_s: float = 2.0):
+        self.s = settings
+        self.client = client or httpx.Client(base_url=settings.flash_url, timeout=60.0)
+        self.poll_s = poll_s
+
+    def check(self) -> dict[str, Any]:
+        try:
+            info = self.client.get("/api/info").json()
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "detail": f"Cannot reach ACE Music Flash at {self.s.flash_url}: {e}"}
+        # readiness is warming, ready, failed or cold; warming finishes on its own.
+        return {"ok": info.get("readiness") != "failed", "readiness": info.get("readiness"), "info": info}
+
+    def render(
+        self,
+        *,
+        abc: str,
+        caption: str,
+        lyrics: str,
+        grid: Grid,
+        seed: int | None = None,
+        parts: Any = None,  # used only by the mock
+        progress: Progress | None = None,
+    ) -> GenResult:
+        body: dict[str, Any] = {
+            "caption": caption[:1000],
+            "lyrics": lyrics,
+            "score": abc,
+            "bpm": round(grid.bpm, 2),
+            "keyscale": grid.key,
+            "timesignature": grid.beats_per_bar,
+            "duration": round(grid.duration_s, 3),
+            "streaming": False,
+        }
+        if seed is not None and seed >= 0:
+            body["seed"] = int(seed)
+        if progress:
+            progress(0.02, "Flash: submitting")
+        r = self.client.post("/api/sessions", json=body)
+        r.raise_for_status()
+        sid = r.json().get("id")
+        if not sid:
+            raise FlashError(f"Flash did not return a session id: {r.text[:300]}")
+        started = time.monotonic()
+        state: dict[str, Any] = {}
+        while time.monotonic() - started < self.s.flash_timeout_s:
+            q = self.client.get(f"/api/sessions/{sid}")
+            q.raise_for_status()
+            state = q.json()
+            status = state.get("status")
+            if status == DONE:
+                break
+            if status in FAILED:
+                raise FlashError(f"Flash session {sid} ended with status {status!r}")
+            if progress:
+                el = time.monotonic() - started
+                progress(min(0.9, 0.05 + el / 120), f"Flash: generating ({el:.0f}s)")
+            time.sleep(self.poll_s)
+        else:
+            raise FlashError(f"Flash session {sid} timed out after {self.s.flash_timeout_s:.0f}s")
+        a = self.client.get(f"/api/sessions/{sid}/wav")
+        a.raise_for_status()
+        audio = au.fit_length(au.read_audio(a.content, grid.sample_rate), grid.length)
+        # The score Flash actually followed, for comparison with ours (best effort).
+        followed = None
+        try:
+            sc = self.client.post(f"/api/sessions/{sid}/score")
+            if sc.status_code == 200:
+                followed = sc.json().get("abc")
+        except Exception:  # noqa: BLE001
+            pass
+        opts = state.get("options") or {}
+        if progress:
+            progress(1.0, "Flash: done")
+        return GenResult(
+            audio=audio,
+            seed=int(opts.get("seed", body.get("seed", -1)) or -1),
+            model_id=MODEL_ID,
+            settings={k: v for k, v in body.items() if k not in ("lyrics", "score")},
+            info={"session_id": sid, "followed_score": followed},
+        )
+
+    def release(self) -> None:
+        """Stop the Flash service so its GPU memory is free for ACE-Step."""
+        try:
+            self.client.post("/api/shutdown")
+        except Exception:  # noqa: BLE001
+            pass
+
+
+class MockFlash:
+    """Stands in for Flash without a GPU: renders the given parts with the guide synth.
+    It is not a music model; nothing it makes should be judged for quality."""
+
+    MODEL_ID = MODEL_ID
+
+    def check(self) -> dict[str, Any]:
+        return {"ok": True, "detail": "Mock Flash (built-in synth)"}
+
+    def render(
+        self,
+        *,
+        abc: str,
+        caption: str,
+        lyrics: str,
+        grid: Grid,
+        seed: int | None = None,
+        parts: Any = None,
+        progress: Progress | None = None,
+    ) -> GenResult:
+        from ..render import render_parts
+
+        if not parts:
+            raise FlashError("The mock needs the parts to render")
+        audio, _ = render_parts(parts, grid, seed=seed or 0)
+        mix = au.mix(list(audio.values()), grid.length)
+        return GenResult(audio=mix, seed=int(seed or 0), model_id=MODEL_ID, settings={"caption": caption}, info={"mock": True})
+
+    def release(self) -> None:
+        pass
+
+
+def get_flash_model(settings: Settings) -> FlashModel | MockFlash:
+    if settings.backend == "real":
+        return FlashModel(settings)
+    return MockFlash()
+
+

@@ -145,6 +145,57 @@
       "source": "this repository",
       "checksum": null,
       "adapter": "rules"
+    },
+    {
+      "id": "ace-music-v1-flash",
+      "name": "ACE Music V1 Flash",
+      "kind": "music",
+      "tasks": ["score_render", "text2music"],
+      "licence": "ACE Music v1 Flash Community License (weights); Apache 2.0 (code)",
+      "tier": "conditional",
+      "conditions": [
+        "An app, site or API whose main purpose is making music needs a separate written licence from ACE Music",
+        "Notify ACE Music once yearly revenue from it passes US$500,000",
+        "Show an ACE Music credit",
+        "Do not train other models on its outputs",
+        "Do not imitate real singers without their consent"
+      ],
+      "training_data": "Not detailed on the model card (checked 15 Dec 2026)",
+      "hardware": "8 GB VRAM minimum; INT8/FP8 builds for 10 to 20 GB cards; runs as a local service on port 23765",
+      "source": "https://huggingface.co/ACE-Music/ACE-Music-V1-Flash",
+      "checksum": null,
+      "adapter": "flash",
+      "notes": "Renders a full mixed song and follows an ABC lead sheet given in the score field. Used by Milestone 1b. Licence terms read from a summary, not the licence file: read the licence yourself before any shared or paid use."
+    },
+    {
+      "id": "fluidsynth",
+      "name": "FluidSynth",
+      "kind": "renderer",
+      "tasks": ["render_midi"],
+      "licence": "LGPL 2.1 (program); each SoundFont has its own licence",
+      "tier": "open",
+      "conditions": ["Check the SoundFont's own licence before shipping it"],
+      "training_data": "Not a trained model",
+      "hardware": "CPU",
+      "source": "https://www.fluidsynth.org",
+      "checksum": null,
+      "adapter": null,
+      "notes": "Optional. Renders the Milestone 1b guide parts; without it the built-in synth is used."
+    },
+    {
+      "id": "basic-pitch",
+      "name": "Basic Pitch",
+      "kind": "analysis",
+      "tasks": ["transcribe"],
+      "licence": "Apache 2.0",
+      "tier": "open",
+      "conditions": [],
+      "training_data": "Published transcription datasets, per the paper",
+      "hardware": "CPU",
+      "source": "https://github.com/spotify/basic-pitch",
+      "checksum": null,
+      "adapter": null,
+      "notes": "Optional. Milestone 1b uses it, when installed, to check whether a stem plays its written notes."
     }
   ]
 }

@@ -158,6 +158,32 @@ faw m1 --description "slow cinematic piano and strings in D minor" --bars 16
 
 See [docs/milestone-1.md](docs/milestone-1.md) for what each test does, where the report and WAV files go, and how to record the two decisions Milestone 1 exists for.
 
+### 6. Run the Milestone 1b tests (score-first stems)
+
+Milestone 1b writes the song as a score first and builds stems from it. It needs ACE Music V1 Flash as a fourth program, plus two optional extras.
+
+**ACE Music V1 Flash.** The simplest install is the desktop app for Windows or Linux from the [latest release](https://github.com/ACE-Music/ACE-Music-V1-Flash/releases/latest); on first launch it picks the build for your GPU (INT8 on a 16 GB card) and downloads the models. The project's page also gives a one-line terminal installer for the `acemusic` command. Either way, start the service (open the desktop app, or run `acemusic service start`) and it listens on http://127.0.0.1:23765. If that port is taken it moves to the next free one: `acemusic ps` shows where, and `FAW_FLASH_URL` tells this app.
+
+**Optional: FluidSynth and a General MIDI SoundFont** for more realistic guide renders. Put `fluidsynth` on your PATH and point `FAW_SOUNDFONT` at a `.sf2` file whose licence suits you. Without them the built-in synth renders the guides.
+
+**Optional: Basic Pitch** (`pip install basic-pitch` in this app's venv) adds a note-by-note check to the report. It is a large install; the test runs without it.
+
+Check that the app can reach Flash, then run the test. `--release-flash` stops the Flash service after its renders so ACE-Step has the GPU to itself; leave it out if your card holds both.
+
+```powershell
+# Windows PowerShell
+$env:FAW_BACKEND="real"
+faw check --flash
+faw m1b --bars 32 --release-flash
+```
+
+```bash
+faw m1b --description "slow cinematic piano and strings" --key "D minor" --bars 16
+faw m1b --methods guide_cover --strengths 0.6,0.8    # only the guide-stem method
+```
+
+See [docs/milestone-1b.md](docs/milestone-1b.md) for what each method does, the new numbers in the report, and the decisions it is for.
+
 ## Settings
 
 All settings are environment variables.
@@ -173,6 +199,10 @@ All settings are environment variables.
 | `FAW_LLM_PROVIDER` | `ollama` | `ollama`, or `openai` for an OpenAI-style server such as llama.cpp |
 | `FAW_LLM_URL` | `http://127.0.0.1:11434` | Language model server |
 | `FAW_LLM_MODEL` | `gpt-oss:20b` | Model name on that server |
+| `FAW_FLASH_URL` | `http://127.0.0.1:23765` | ACE Music V1 Flash service (Milestone 1b) |
+| `FAW_FLASH_TIMEOUT_S` | `900` | Longest wait for one Flash render |
+| `FAW_FLUIDSYNTH` | `fluidsynth` | FluidSynth program for guide renders (optional) |
+| `FAW_SOUNDFONT` | empty | General MIDI `.sf2` file for FluidSynth; empty uses the built-in synth |
 
 ## Developing
 

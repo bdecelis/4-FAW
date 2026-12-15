@@ -15,6 +15,11 @@ def _env(name: str, default: str) -> str:
     return os.environ.get(f"FAW_{name}", default)
 
 
+def _flash_home() -> Path:
+    home = _env("FLASH_HOME", "")
+    return Path(home).resolve() if home else Path(_env("DATA_DIR", "./data")).resolve() / "flash"
+
+
 @dataclass(frozen=True)
 class Settings:
     # Where project folders and the effect library live.
@@ -43,6 +48,20 @@ class Settings:
     # ACE Music V1 Flash local service (Milestone 1b), started with `acemusic service start`.
     flash_url: str = field(default_factory=lambda: _env("FLASH_URL", "http://127.0.0.1:23765"))
     flash_timeout_s: float = field(default_factory=lambda: float(_env("FLASH_TIMEOUT_S", "900")))
+    # How 4-FAW runs Flash: "builtin" runs the models itself from the environment that
+    # `faw flash setup` makes (no ACE Music app, no service); "service" talks to the
+    # service above; "auto" uses the built-in engine once it is set up, else the service.
+    flash_engine: str = field(default_factory=lambda: _env("FLASH_ENGINE", "auto"))
+    # The built-in engine's home: its Python environment (venv/) and models (models/).
+    flash_home: Path = field(default_factory=lambda: _flash_home())
+    # The Python of the Flash environment; empty means flash_home/venv.
+    flash_python: str = field(default_factory=lambda: _env("FLASH_PYTHON", ""))
+    # The folder holding lm/, dit/ and decoder/; empty means flash_home/models.
+    flash_models: str = field(default_factory=lambda: _env("FLASH_MODELS", ""))
+    # Language-model runtime: "transformers" runs anywhere PyTorch does (no vLLM needed).
+    flash_lm_backend: str = field(default_factory=lambda: _env("FLASH_LM_BACKEND", "transformers"))
+    # Staged: the language model finishes and leaves the GPU before the DiT starts.
+    flash_staged: bool = field(default_factory=lambda: _env("FLASH_STAGED", "1").lower() not in ("0", "false", "no"))
 
     # Guide renders (Milestone 1b): FluidSynth and a General MIDI SoundFont (.sf2).
     # Without them, a built-in synthesiser renders the guides.
@@ -50,6 +69,15 @@ class Settings:
     soundfont: str = field(default_factory=lambda: _env("SOUNDFONT", ""))
 
     sample_rate: int = 48000
+
+    def flash_python_path(self) -> Path:
+        if self.flash_python:
+            return Path(self.flash_python)
+        venv = self.flash_home / "venv"
+        return venv / "Scripts" / "python.exe" if os.name == "nt" else venv / "bin" / "python"
+
+    def flash_models_path(self) -> Path:
+        return Path(self.flash_models).resolve() if self.flash_models else self.flash_home / "models"
 
 
 def get_settings() -> Settings:

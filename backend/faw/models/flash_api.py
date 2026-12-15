@@ -1,4 +1,6 @@
-"""Adapter for ACE Music V1 Flash's local service.
+"""Adapter for ACE Music V1 Flash's local service (and the choice of Flash engine).
+
+Without the ACE Music app or service, 4-FAW can run Flash itself: see flash_local.py.
 
 Flash runs as its own service (`acemusic service start`, or the desktop app), on
 http://127.0.0.1:23765 by default. It renders a whole mixed song; given an ABC score
@@ -36,6 +38,7 @@ class FlashError(RuntimeError):
 
 class FlashModel:
     MODEL_ID = MODEL_ID
+    ENGINE = "service"
 
     def __init__(self, settings: Settings, client: httpx.Client | None = None, poll_s: float = 2.0):
         self.s = settings
@@ -46,9 +49,14 @@ class FlashModel:
         try:
             info = self.client.get("/api/info").json()
         except Exception as e:  # noqa: BLE001
-            return {"ok": False, "detail": f"Cannot reach ACE Music Flash at {self.s.flash_url}: {e}"}
+            return {
+                "ok": False,
+                "engine": self.ENGINE,
+                "detail": f"Cannot reach ACE Music Flash at {self.s.flash_url}: {e}. "
+                "Start the ACE Music app or service, or set up the built-in engine with `faw flash setup`.",
+            }
         # readiness is warming, ready, failed or cold; warming finishes on its own.
-        return {"ok": info.get("readiness") != "failed", "readiness": info.get("readiness"), "info": info}
+        return {"ok": info.get("readiness") != "failed", "engine": self.ENGINE, "readiness": info.get("readiness"), "info": info}
 
     def render(
         self,
@@ -132,9 +140,10 @@ class MockFlash:
     It is not a music model; nothing it makes should be judged for quality."""
 
     MODEL_ID = MODEL_ID
+    ENGINE = "mock"
 
     def check(self) -> dict[str, Any]:
-        return {"ok": True, "detail": "Mock Flash (built-in synth)"}
+        return {"ok": True, "engine": self.ENGINE, "detail": "Mock Flash (built-in synth)"}
 
     def render(
         self,
@@ -159,9 +168,21 @@ class MockFlash:
         pass
 
 
-def get_flash_model(settings: Settings) -> FlashModel | MockFlash:
-    if settings.backend == "real":
-        return FlashModel(settings)
-    return MockFlash()
+def get_flash_model(settings: Settings) -> Any:
+    """The Flash engine to use: the mock, the built-in engine or the Flash service.
+
+    FAW_FLASH_ENGINE picks "builtin" or "service"; "auto" (the default) uses the built-in
+    engine once `faw flash setup` and `faw flash download` have run, else the service.
+    """
+    if settings.backend != "real":
+        return MockFlash()
+    from .flash_local import LocalFlash, builtin_ready
+
+    engine = settings.flash_engine.strip().lower()
+    if engine not in ("auto", "builtin", "service"):
+        raise ValueError(f"FAW_FLASH_ENGINE must be auto, builtin or service, not {settings.flash_engine!r}")
+    if engine == "builtin" or (engine == "auto" and builtin_ready(settings)):
+        return LocalFlash(settings)
+    return FlashModel(settings)
 
 

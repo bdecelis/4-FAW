@@ -1,7 +1,7 @@
 """Settings, read from environment variables (all prefixed FAW_).
 
 Defaults suit a single local machine: the backend on port 8000, the ACE-Step 1.5
-API server on port 8001 and Ollama on port 11434.
+API server on port 8001, Ollama on port 11434 and ACE Music Flash on port 23765.
 """
 
 from __future__ import annotations
@@ -39,6 +39,15 @@ class Settings:
     llm_url: str = field(default_factory=lambda: _env("LLM_URL", "http://127.0.0.1:11434"))
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "gpt-oss:20b"))
     llm_timeout_s: float = field(default_factory=lambda: float(_env("LLM_TIMEOUT_S", "300")))
+
+    # ACE Music V1 Flash local service (Milestone 1b), started with `acemusic service start`.
+    flash_url: str = field(default_factory=lambda: _env("FLASH_URL", "http://127.0.0.1:23765"))
+    flash_timeout_s: float = field(default_factory=lambda: float(_env("FLASH_TIMEOUT_S", "900")))
+
+    # Guide renders (Milestone 1b): FluidSynth and a General MIDI SoundFont (.sf2).
+    # Without them, a built-in synthesiser renders the guides.
+    fluidsynth: str = field(default_factory=lambda: _env("FLUIDSYNTH", "fluidsynth"))
+    soundfont: str = field(default_factory=lambda: _env("SOUNDFONT", ""))
 
     sample_rate: int = 48000
 

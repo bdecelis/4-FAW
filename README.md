@@ -11,7 +11,7 @@ This repository holds the Phase 1 prototype. This first pull request covers **Mi
 - A browser UI (React, Web Audio) with transport, bar grid, sections, tracks with waveforms, mute, solo, gain, pan, take switching, the plan editor, and job progress.
 - The **Milestone 1 test runner**, which builds the same song three ways, tests whether ACE-Step's vocals layer follows lyrics, and writes a report, a listening sheet and plain WAV files.
 
-The cloud machine this was written on has no GPU, so every model call has a stand-in (a small rule-based synthesiser and planner) and all 48 automated tests run against those. The real models run on your NVIDIA PC; the steps are below.
+The cloud machine this was written on has no GPU, so every model call has a stand-in (a small rule-based synthesiser and planner) and all 51 automated tests run against those. The real models run on your NVIDIA PC; the steps are below.
 
 ## Layout
 
@@ -40,9 +40,10 @@ Needs Python 3.11+ and Node 20+.
 ```bash
 cd backend
 python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install -U pip
 pip install -e ".[dev]"
-pytest                             # 41 backend tests
+pytest                             # 44 backend tests
 
 cd ../frontend
 npm install
@@ -52,6 +53,8 @@ npm run build                      # the backend serves this build
 cd ..
 faw serve                          # open http://127.0.0.1:8000
 ```
+
+These commands work the same in Windows PowerShell, one line at a time, apart from the activate line.
 
 In this test mode the "stems" are simple synthesised parts on the grid. They prove the app works end to end; they are not music to judge.
 
@@ -101,13 +104,28 @@ The app asks Ollama to unload the model right after each plan, so the GPU is fre
 
 ### 4. This app
 
-```bash
-cd 4-FAW/backend
+In Windows PowerShell, from the folder you cloned this repository into:
+
+```powershell
+cd backend
 python -m venv .venv
-.venv\Scripts\activate               # Linux: source .venv/bin/activate
+.venv\Scripts\Activate.ps1
+python -m pip install -U pip
 pip install -e ".[dev]"
-cd ../frontend && npm install && npm run build && cd ..
+cd ..\frontend
+npm install
+npm run build
+cd ..
 ```
+
+On Linux the same, with `source .venv/bin/activate` and forward slashes.
+
+Notes for Windows:
+
+- Run each command on its own line. The `&&` chaining in some guides doesn't work in Windows PowerShell 5.1.
+- If `Activate.ps1` stops with "running scripts is disabled on this system", Windows is blocking PowerShell scripts for your account. You can allow local scripts once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or skip activating and call the venv's programs directly, for example `backend\.venv\Scripts\faw.exe serve`.
+- Each new PowerShell window needs the venv activated again, and `$env:` settings only last for that window.
+- Run `faw` from the repository folder (the one holding `backend` and `frontend`), because projects and reports go in a `data` folder under wherever you run it.
 
 Switch the app to the real models and check that it can reach them:
 
@@ -161,8 +179,12 @@ All settings are environment variables.
 Run the backend with reload and the UI with Vite's dev server (it forwards `/api` and `/ws` to port 8000):
 
 ```bash
-faw serve --reload
-cd frontend && npm run dev        # http://127.0.0.1:5173
+faw serve --reload                # in one terminal
+```
+
+```bash
+cd frontend                       # in a second terminal
+npm run dev                       # http://127.0.0.1:5173
 ```
 
 ## Licences

@@ -71,7 +71,7 @@ class Registry:
     @classmethod
     def load(cls, data: dict[str, Any] | None = None) -> "Registry":
         if data is None:
-            data = json.loads(resources.files("faw").joinpath("registry.json").read_text())
+            data = json.loads(resources.files("faw").joinpath("registry.json").read_text(encoding="utf-8"))
         known = set(RegistryEntry.__dataclass_fields__) - {"extra"}
         entries = []
         for m in data["models"]:

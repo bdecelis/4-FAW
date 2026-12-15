@@ -123,8 +123,8 @@ class M1Runner:
             report["vocals"] = self._vocals_test(inst_plan, opts, out, sub, layered_project)
 
         report["summary"] = summarise(report)
-        (out / "results.json").write_text(json.dumps(report, indent=2, default=str))
-        (out / "report.md").write_text(render_markdown(report))
+        (out / "results.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+        (out / "report.md").write_text(render_markdown(report), encoding="utf-8")
         write_listening_sheet(out / "listening-sheet.csv", report)
         progress(1.0, f"Report written to {out}")
         return report
@@ -305,7 +305,7 @@ class M1Runner:
         au.write_wav(vdir / "05-route1-sung-full-mix.wav", sung.audio, sr)
         au.write_wav(vdir / "06-route1-extracted-vocal.wav", ex.audio, sr)
         (vdir / "lyrics.txt").parent.mkdir(parents=True, exist_ok=True)
-        (vdir / "lyrics.txt").write_text(f"Lyrics A\n{opts.lyrics_a}\n\nLyrics B\n{opts.lyrics_b}\n")
+        (vdir / "lyrics.txt").write_text(f"Lyrics A\n{opts.lyrics_a}\n\nLyrics B\n{opts.lyrics_b}\n", encoding="utf-8")
         progress(1.0, "Vocals test done")
         return {
             "project_id": project.id,
@@ -435,7 +435,7 @@ def render_markdown(r: dict[str, Any]) -> str:
 
 
 def write_listening_sheet(path: Path, r: dict[str, Any]) -> None:
-    with open(path, "w", newline="") as f:
+    with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["method", "stem", "file", "fits the groove (1-5)", "sound quality (1-5)", "bleed heard (y/n)", "notes"])
         for m, res in r["methods"].items():

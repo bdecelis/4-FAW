@@ -1,0 +1,176 @@
+# Future Audio Workstation (4-FAW)
+
+A local, browser-based music workstation where songs are made from words: describe a song and get a set of tempo- and key-locked stems, then change any single stem by describing it. "If you can describe it, you can create it."
+
+This repository holds the Phase 1 prototype. This first pull request covers **Milestone 0 (foundations)** and **Milestone 1 (first stems)** from the Phase 1 plan:
+
+- A Python backend (FastAPI) with a project folder format (SQLite plus content-hashed audio), a model registry with licence tiers, commercial and experimental project modes, and one GPU job queue that runs model work one job at a time.
+- An arrangement planner that turns a description into a plan of stems using a local language model (Ollama), with a rule-based fallback.
+- Stem generation with ACE-Step 1.5, one stem at a time, each stem listening to the stems it depends on (the "layered" default), plus the fallback path (full mix, extract each stem, remake each with cover). Every take is saved with its recipe: task, model, prompt, seed, settings and the exact takes it listened to.
+- "Throw out and re-imagine": make a new take of any stem; stems made against the old version are marked.
+- A browser UI (React, Web Audio) with transport, bar grid, sections, tracks with waveforms, mute, solo, gain, pan, take switching, the plan editor, and job progress.
+- The **Milestone 1 test runner**, which builds the same song three ways, tests whether ACE-Step's vocals layer follows lyrics, and writes a report, a listening sheet and plain WAV files.
+
+The cloud machine this was written on has no GPU, so every model call has a stand-in (a small rule-based synthesiser and planner) and all 48 automated tests run against those. The real models run on your NVIDIA PC; the steps are below.
+
+## Layout
+
+```
+backend/                 Python package `faw`
+  faw/api.py             HTTP + WebSocket API, serves the built UI
+  faw/project_store.py   Project folders: SQLite + audio named by SHA-256
+  faw/registry.json      Model registry: licence, tier, conditions, tasks
+  faw/registry.py        Licence modes and the licence audit
+  faw/jobs.py            One GPU job queue
+  faw/planner.py         Arrangement planner (Ollama or OpenAI-style server)
+  faw/pipeline.py        Layered build, fallback build, regenerate
+  faw/models/            Model adapters: ACE-Step 1.5 (REST API) and the test synthesiser
+  faw/analysis.py        Grid, tempo, bleed and level checks
+  faw/experiments.py     Milestone 1 test runner and report
+  faw/cli.py             `faw serve | check | plan | m1`
+  tests/                 pytest suite
+frontend/                React + TypeScript + Vite UI
+docs/milestone-1.md      How to run and judge the Milestone 1 tests
+```
+
+## Try it without models (any computer)
+
+Needs Python 3.11+ and Node 20+.
+
+```bash
+cd backend
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+pytest                             # 41 backend tests
+
+cd ../frontend
+npm install
+npm test                           # 7 UI tests
+npm run build                      # the backend serves this build
+
+cd ..
+faw serve                          # open http://127.0.0.1:8000
+```
+
+In this test mode the "stems" are simple synthesised parts on the grid. They prove the app works end to end; they are not music to judge.
+
+## Run it with the real models on your NVIDIA PC
+
+The reference machine is a PC with an NVIDIA GPU of 16 GB or more. Three programs run side by side: ACE-Step 1.5 (music), Ollama (language model) and this app.
+
+### 1. Install the basics
+
+- A current NVIDIA driver.
+- Git, Python 3.11, Node 20 LTS.
+- `uv`, which ACE-Step uses to install itself:
+  - Windows PowerShell: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
+  - Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
+
+### 2. ACE-Step 1.5 (music model)
+
+ACE-Step runs in its own folder with its own Python environment, and this app talks to it over its local REST API.
+
+```bash
+git clone https://github.com/ACE-Step/ACE-Step-1.5.git
+cd ACE-Step-1.5
+uv sync
+```
+
+Start its API server with the **base** model, which is the one that can add a stem to existing audio (lego), extract and complete. Models download on first run.
+
+```bash
+# Linux
+ACESTEP_CONFIG_PATH=acestep-v15-base uv run acestep-api
+
+# Windows PowerShell
+$env:ACESTEP_CONFIG_PATH="acestep-v15-base"; uv run acestep-api
+```
+
+It listens on http://127.0.0.1:8001. Leave it running. ACE-Step switches on CPU offload by itself on GPUs under 16 GB.
+
+### 3. Ollama (language model for the arrangement planner)
+
+Install Ollama from ollama.com, then:
+
+```bash
+ollama pull gpt-oss:20b
+```
+
+The app asks Ollama to unload the model right after each plan, so the GPU is free for ACE-Step. Devstral also works: set `FAW_LLM_MODEL=devstral`.
+
+### 4. This app
+
+```bash
+cd 4-FAW/backend
+python -m venv .venv
+.venv\Scripts\activate               # Linux: source .venv/bin/activate
+pip install -e ".[dev]"
+cd ../frontend && npm install && npm run build && cd ..
+```
+
+Switch the app to the real models and check that it can reach them:
+
+```bash
+# Windows PowerShell
+$env:FAW_BACKEND="real"
+faw check
+
+# Linux
+export FAW_BACKEND=real
+faw check
+```
+
+`faw check` prints what ACE-Step and Ollama report. If ACE-Step names its base model differently in `models`, set `FAW_ACESTEP_BASE_MODEL` to that name.
+
+Then start the app and open http://127.0.0.1:8000 in Chrome:
+
+```bash
+faw serve
+```
+
+### 5. Run the Milestone 1 tests
+
+Either use the **Milestone 1 tests** panel on the right of the UI, or the command line:
+
+```bash
+faw m1                                   # default song, 8 bars, all methods, vocals test
+faw m1 --description "slow cinematic piano and strings in D minor" --bars 16
+```
+
+See [docs/milestone-1.md](docs/milestone-1.md) for what each test does, where the report and WAV files go, and how to record the two decisions Milestone 1 exists for.
+
+## Settings
+
+All settings are environment variables.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FAW_BACKEND` | `mock` | `real` uses ACE-Step and Ollama; `mock` uses the test synthesiser |
+| `FAW_DATA_DIR` | `./data` | Where projects and test reports go |
+| `FAW_ACESTEP_URL` | `http://127.0.0.1:8001` | ACE-Step API server |
+| `FAW_ACESTEP_API_KEY` | empty | Set if you started ACE-Step with `--api-key` |
+| `FAW_ACESTEP_BASE_MODEL` | `acestep-v15-base` | Base model name as ACE-Step reports it |
+| `FAW_ACESTEP_TIMEOUT_S` | `900` | Longest wait for one generation |
+| `FAW_LLM_PROVIDER` | `ollama` | `ollama`, or `openai` for an OpenAI-style server such as llama.cpp |
+| `FAW_LLM_URL` | `http://127.0.0.1:11434` | Language model server |
+| `FAW_LLM_MODEL` | `gpt-oss:20b` | Model name on that server |
+
+## Developing
+
+Run the backend with reload and the UI with Vite's dev server (it forwards `/api` and `/ws` to port 8000):
+
+```bash
+faw serve --reload
+cd frontend && npm run dev        # http://127.0.0.1:5173
+```
+
+## Licences
+
+This code is Apache 2.0. Each model has its own licence, recorded in `backend/faw/registry.json` as checked on 15 Dec 2026. Commercial projects can only run models in the open and conditional tiers; experimental projects can run all of them. The registry records what each licence says; it is not legal advice.
+
+## Not in this pull request
+
+- Stable Audio 3 adapter. Seed option B (an instrument-only prompt for the first stem) uses ACE-Step's text-to-music as a stand-in for now.
+- Repainting a bar range from the UI, alternate-take auditioning in context (Milestone 2).
+- Describable Faust effects (Milestone 3), audio import with separation (Milestone 4), export and the provenance file (Milestone 5).

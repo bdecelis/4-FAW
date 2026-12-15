@@ -26,7 +26,7 @@ def test_m1_runner_writes_report_and_projects(store, registry, mock_settings, tm
     lego = data["vocals"]["lego"]
     assert lego["distance_same_lyrics_same_seed"] == 0
     assert lego["lyrics_effect_ratio"] >= 3
-    rows = list(csv.reader(open(out / "listening-sheet.csv")))
+    rows = list(csv.reader(open(out / "listening-sheet.csv", encoding="utf-8")))
     assert rows[0][0] == "method" and len(rows) > 10
 
 

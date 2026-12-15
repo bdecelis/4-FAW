@@ -9,6 +9,23 @@ import sys
 from .config import get_settings
 
 
+def _utf8_console() -> None:
+    """Print prompts and plans as UTF-8.
+
+    On Windows, output that goes to a pipe, a file or some terminals uses the
+    legacy code page (cp1252), which can't show characters such as U+2011 and
+    stops the program. Switching to UTF-8, with replacement as a last resort,
+    keeps any text printable.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        encoding = (getattr(stream, "encoding", "") or "").lower().replace("-", "")
+        if encoding != "utf8" and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+
+
 def _print_progress(frac: float, msg: str = "") -> None:
     print(f"[{frac * 100:5.1f}%] {msg}", flush=True)
 
@@ -40,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--no-vocals", action="store_true")
     m.add_argument("--mode", default="commercial", choices=["commercial", "experimental"])
 
+    _utf8_console()
     args = parser.parse_args(argv)
     settings = get_settings()
 

@@ -11,7 +11,7 @@ This repository holds the Phase 1 prototype. This first pull request covers **Mi
 - A browser UI (React, Web Audio) with transport, bar grid, sections, tracks with waveforms, mute, solo, gain, pan, take switching, the plan editor, and job progress.
 - The **Milestone 1 test runner**, which builds the same song three ways, tests whether ACE-Step's vocals layer follows lyrics, and writes a report, a listening sheet and plain WAV files.
 
-The cloud machine this was written on has no GPU, so every model call has a stand-in (a small rule-based synthesiser and planner) and all 48 automated tests run against those. The real models run on your NVIDIA PC; the steps are below.
+The cloud machine this was written on has no GPU, so every model call has a stand-in (a small rule-based synthesiser and planner) and all 51 automated tests run against those. The real models run on your NVIDIA PC; the steps are below.
 
 ## Layout
 
@@ -43,7 +43,7 @@ python -m venv .venv
 source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
 python -m pip install -U pip
 pip install -e ".[dev]"
-pytest                             # 41 backend tests
+pytest                             # 44 backend tests
 
 cd ../frontend
 npm install

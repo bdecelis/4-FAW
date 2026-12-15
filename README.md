@@ -164,6 +164,8 @@ Milestone 1b writes the song as a score first and builds stems from it. It needs
 
 **ACE Music V1 Flash.** The simplest install is the desktop app for Windows or Linux from the [latest release](https://github.com/ACE-Music/ACE-Music-V1-Flash/releases/latest); on first launch it picks the build for your GPU (INT8 on a 16 GB card) and downloads the models. The project's page also gives a one-line terminal installer for the `acemusic` command. Either way, start the service (open the desktop app, or run `acemusic service start`) and it listens on http://127.0.0.1:23765. If that port is taken it moves to the next free one: `acemusic ps` shows where, and `FAW_FLASH_URL` tells this app.
 
+**Or let 4-FAW run Flash itself, with no ACE Music app:** `faw flash setup`, then `faw flash download --accept-licence`, then `faw flash check`. This makes a separate Python environment with Flash's official code and downloads the models (about 13 GB). Milestone 1b then uses it on its own. It is slower than the app, and Flash leaves the GPU after every render. See [docs/flash-engine.md](docs/flash-engine.md).
+
 **Optional: FluidSynth and a General MIDI SoundFont** for more realistic guide renders. Put `fluidsynth` on your PATH and point `FAW_SOUNDFONT` at a `.sf2` file whose licence suits you. Without them the built-in synth renders the guides.
 
 **Optional: Basic Pitch** (`pip install basic-pitch` in this app's venv) adds a note-by-note check to the report. It is a large install; the test runs without it.
@@ -201,6 +203,8 @@ All settings are environment variables.
 | `FAW_LLM_MODEL` | `gpt-oss:20b` | Model name on that server |
 | `FAW_FLASH_URL` | `http://127.0.0.1:23765` | ACE Music V1 Flash service (Milestone 1b) |
 | `FAW_FLASH_TIMEOUT_S` | `900` | Longest wait for one Flash render |
+| `FAW_FLASH_ENGINE` | `auto` | `builtin` (4-FAW runs Flash itself), `service`, or `auto`: built in once `faw flash setup` has run. More in [docs/flash-engine.md](docs/flash-engine.md) |
+| `FAW_FLASH_HOME` | `data/flash` | The built-in engine's environment and models |
 | `FAW_FLUIDSYNTH` | `fluidsynth` | FluidSynth program for guide renders (optional) |
 | `FAW_SOUNDFONT` | empty | General MIDI `.sf2` file for FluidSynth; empty uses the built-in synth |
 

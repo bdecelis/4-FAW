@@ -1,4 +1,4 @@
-"""Command line: `faw serve`, `faw check`, `faw plan`, `faw m1`, `faw m1b`."""
+"""Command line: `faw serve`, `faw check`, `faw plan`, `faw m1`, `faw m1b`, `faw flash`."""
 
 from __future__ import annotations
 
@@ -70,6 +70,20 @@ def main(argv: list[str] | None = None) -> int:
     mb.add_argument("--mode", default="commercial", choices=["commercial", "experimental"])
     mb.add_argument("--release-flash", action="store_true", help="Stop the Flash service after its renders, to free GPU memory")
 
+    fl = sub.add_parser("flash", help="Set up and check the built-in ACE Music Flash engine (no ACE Music app needed)")
+    fsub = fl.add_subparsers(dest="flash_cmd", required=True)
+    fs = fsub.add_parser("setup", help="Make Flash's Python environment and install its code and PyTorch")
+    fs.add_argument("--python", help="A Python 3.12 or newer to build the environment with (default: uv, else the newest found)")
+    fs.add_argument("--torch-index-url", help="Install PyTorch from this index instead (for another CUDA or ROCm build)")
+    fs.add_argument("--cpu", action="store_true", help="Install the CPU build of PyTorch (works, but very slow)")
+    fs.add_argument("--no-uv", action="store_true", help="Don't use uv even if it is installed")
+    fs.add_argument("--dry-run", action="store_true", help="Show the commands without running them")
+    fd = fsub.add_parser("download", help="Download the Flash model folders (about 13 GB) from Hugging Face")
+    fd.add_argument("--accept-licence", "--accept-license", action="store_true", dest="accept_licence", help="You have read and accept the ACE Music v1 Flash Community License")
+    fd.add_argument("--revision", help="A Hugging Face revision to pin (default: main)")
+    fd.add_argument("--dry-run", action="store_true")
+    fsub.add_parser("check", help="Show which Flash engine 4-FAW will use and whether it is ready")
+
     _utf8_console()
     args = parser.parse_args(argv)
     settings = get_settings()
@@ -100,6 +114,24 @@ def main(argv: list[str] | None = None) -> int:
             ok = ok and bool(out["flash"].get("ok"))
         print(json.dumps(out, indent=2, default=str))
         return 0 if ok else 1
+
+    if args.cmd == "flash":
+        from . import flash_setup
+
+        if args.flash_cmd == "setup":
+            return flash_setup.setup(
+                settings, python=args.python, torch_index=args.torch_index_url, cpu=args.cpu, no_uv=args.no_uv, dry_run=args.dry_run
+            )
+        if args.flash_cmd == "download":
+            return flash_setup.download(settings, accept_licence=args.accept_licence, revision=args.revision, dry_run=args.dry_run)
+        from .models.flash_api import get_flash_model
+        from .models.flash_local import LocalFlash
+
+        # Check the built-in engine even in mock mode, since that is what this command is for.
+        chosen = get_flash_model(settings)
+        out = {"backend": settings.backend, "engine_used": getattr(chosen, "ENGINE", "?"), "builtin": LocalFlash(settings).check()}
+        print(json.dumps(out, indent=2, default=str))
+        return 0 if out["builtin"].get("ok") else 1
 
     if args.cmd == "plan":
         from .planner import Planner

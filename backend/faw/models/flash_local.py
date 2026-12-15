@@ -1,0 +1,246 @@
+"""Built-in ACE Music V1 Flash engine: 4-FAW runs Flash itself, with no ACE Music app.
+
+`faw flash setup` makes a separate Python environment (Flash needs Python 3.12 or
+newer and PyTorch 2.14, while 4-FAW runs on 3.11) with the official, Apache-2.0
+`acemusic` package, and `faw flash download` fetches the model folders. For each
+render this adapter starts `faw/flash_runner.py` with that environment's Python. The
+runner loads the models in plain PyTorch (the language model in stock Transformers,
+so no vLLM), renders one song and exits, which frees the GPU for ACE-Step.
+
+This follows the way ComfyUI runs Flash inside its own process, but reuses Flash's own
+code rather than ComfyUI's (which is GPL-3.0). The weights are still under the ACE
+Music v1 Flash Community License (see the registry entry "ace-music-v1-flash").
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+from collections import deque
+from pathlib import Path
+from typing import Any
+
+from .. import audio as au
+from ..config import Settings
+from ..project_store import Grid
+from .base import GenResult, Progress
+from .flash_api import MODEL_ID, FlashError
+
+RUNNER = Path(__file__).resolve().parent.parent / "flash_runner.py"
+MODEL_FOLDERS = ("lm", "dit", "decoder")
+SETUP_HINT = "Run `faw flash setup` and then `faw flash download --accept-licence` (see docs/flash-engine.md)."
+
+
+def builtin_ready(settings: Settings) -> bool:
+    """True once the Flash environment and the three model folders are in place."""
+    models = settings.flash_models_path()
+    return settings.flash_python_path().is_file() and all((models / f / "config.json").is_file() for f in MODEL_FOLDERS)
+
+
+class _Proc:
+    """A child process whose whole process tree can be stopped (the runner starts two workers)."""
+
+    def __init__(self, cmd: list[str], cwd: Path | None = None):
+        env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+        kw: dict[str, Any] = {}
+        if os.name == "nt":
+            kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+        else:
+            kw["start_new_session"] = True
+        self.p = subprocess.Popen(
+            cmd,
+            cwd=str(cwd) if cwd else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            **kw,
+        )
+        self.out: deque[str] = deque(maxlen=200)
+        self.err: deque[str] = deque(maxlen=200)
+        self._threads = [
+            threading.Thread(target=self._pump, args=(self.p.stdout, self.out), daemon=True),
+            threading.Thread(target=self._pump, args=(self.p.stderr, self.err), daemon=True),
+        ]
+        for t in self._threads:
+            t.start()
+
+    @staticmethod
+    def _pump(stream, sink: deque) -> None:
+        for line in iter(stream.readline, ""):
+            sink.append(line.rstrip("\r\n"))
+        stream.close()
+
+    def stop(self, grace_s: float = 30.0) -> None:
+        """Ask the runner to close its workers; kill the whole tree if it doesn't."""
+        if self.p.poll() is not None:
+            return
+        try:
+            if os.name == "nt":
+                self.p.send_signal(signal.CTRL_BREAK_EVENT)  # type: ignore[attr-defined]
+            else:
+                os.killpg(self.p.pid, signal.SIGTERM)
+            self.p.wait(timeout=grace_s)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        if self.p.poll() is None:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.p.pid)], capture_output=True)
+            else:
+                try:
+                    os.killpg(self.p.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            self.p.wait(timeout=10)
+
+    def finish(self) -> None:
+        for t in self._threads:
+            t.join(timeout=5)
+
+    def result(self) -> dict[str, Any]:
+        """The runner's last stdout line is its JSON result."""
+        for line in reversed(self.out):
+            line = line.strip()
+            if line.startswith("{"):
+                try:
+                    return json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+        return {}
+
+    def tail(self, n: int = 12) -> str:
+        return "\n".join(list(self.err)[-n:] or list(self.out)[-n:])
+
+
+def run_runner(
+    python: Path,
+    args: list[str],
+    *,
+    timeout_s: float,
+    progress: Progress | None = None,
+    label: str = "Flash",
+    runner: Path = RUNNER,
+) -> dict[str, Any]:
+    """Run flash_runner.py with the Flash environment's Python and return its JSON result."""
+    if not Path(python).is_file():
+        raise FlashError(f"The Flash environment's Python isn't at {python}. {SETUP_HINT}")
+    # -I: ignore PYTHONPATH and the script's folder, so only the Flash environment is seen.
+    proc = _Proc([str(python), "-I", str(runner), *args])
+    started = time.monotonic()
+    try:
+        while proc.p.poll() is None:
+            el = time.monotonic() - started
+            if el > timeout_s:
+                proc.stop()
+                raise FlashError(f"{label} timed out after {timeout_s:.0f}s and was stopped")
+            if progress:
+                progress(min(0.9, 0.05 + el / 240), f"{label}: running ({el:.0f}s)")
+            time.sleep(0.5)
+    except BaseException:
+        proc.stop(grace_s=10)
+        raise
+    finally:
+        proc.finish()
+    res = proc.result()
+    if not res:
+        raise FlashError(f"{label} ended (exit code {proc.p.returncode}) without a result:\n{proc.tail()}")
+    return res
+
+
+class LocalFlash:
+    """Same interface as FlashModel (the service adapter), with Flash run by 4-FAW itself."""
+
+    MODEL_ID = MODEL_ID
+    ENGINE = "builtin"
+
+    def __init__(self, settings: Settings, runner: Path = RUNNER, keep_sessions: bool = False):
+        self.s = settings
+        self.runner = runner
+        self.keep_sessions = keep_sessions
+
+    def _model_args(self) -> list[str]:
+        args = ["--models", str(self.s.flash_models_path()), "--backend", "pytorch", "--lm-backend", self.s.flash_lm_backend]
+        if self.s.flash_staged:
+            args.append("--staged")
+        return args
+
+    def check(self) -> dict[str, Any]:
+        python = self.s.flash_python_path()
+        if not python.is_file():
+            return {"ok": False, "engine": self.ENGINE, "detail": f"The built-in Flash engine isn't set up. {SETUP_HINT}"}
+        try:
+            res = run_runner(python, ["--check", "--models", str(self.s.flash_models_path())], timeout_s=300, runner=self.runner, label="Flash check")
+        except FlashError as e:
+            return {"ok": False, "engine": self.ENGINE, "detail": str(e)}
+        res["engine"] = self.ENGINE
+        if res.get("missing_models"):
+            res["detail"] = f"Model folders missing: {', '.join(res['missing_models'])}. Run `faw flash download --accept-licence`."
+        elif res.get("torch") and not res.get("cuda"):
+            res["detail"] = "PyTorch can't see a CUDA GPU, so Flash would run on the CPU (very slow)."
+        return res
+
+    def render(
+        self,
+        *,
+        abc: str,
+        caption: str,
+        lyrics: str,
+        grid: Grid,
+        seed: int | None = None,
+        parts: Any = None,  # used only by the mock
+        progress: Progress | None = None,
+    ) -> GenResult:
+        body: dict[str, Any] = {
+            "caption": caption[:1000],
+            "lyrics": lyrics,
+            "score": abc,
+            "bpm": round(grid.bpm, 2),
+            "keyscale": grid.key,
+            "timesignature": str(grid.beats_per_bar),
+            "duration": round(grid.duration_s, 3),
+        }
+        if seed is not None and seed >= 0:
+            body["seed"] = int(seed)
+        sessions = self.s.flash_home / "sessions"
+        sessions.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=sessions, prefix="req-") as tmp:
+            req = Path(tmp) / "request.json"
+            req.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
+            if progress:
+                progress(0.02, "Flash: loading the models")
+            res = run_runner(
+                self.s.flash_python_path(),
+                ["--request", str(req), "--out", str(sessions), "--quiet", *self._model_args()],
+                timeout_s=self.s.flash_timeout_s,
+                progress=progress,
+                runner=self.runner,
+            )
+        if not res.get("ok"):
+            where = f" Logs: {res['session']}/logs" if res.get("session") else ""
+            raise FlashError(f"Flash render {res.get('status', 'failed')}: {res.get('error', '')}.{where}")
+        wav = Path(res["wav"])
+        audio = au.fit_length(au.read_audio(wav, grid.sample_rate), grid.length)
+        if not self.keep_sessions:
+            shutil.rmtree(res.get("session") or wav.parent, ignore_errors=True)
+        if progress:
+            progress(1.0, "Flash: done")
+        used_seed = res.get("seed", body.get("seed"))
+        return GenResult(
+            audio=audio,
+            seed=int(used_seed) if used_seed is not None else -1,
+            model_id=MODEL_ID,
+            settings={k: v for k, v in body.items() if k not in ("lyrics", "score")} | {"engine": self.ENGINE},
+            info={"engine": self.ENGINE, "lm_backend": self.s.flash_lm_backend, "staged": self.s.flash_staged},
+        )
+
+    def release(self) -> None:
+        """Nothing to do: the models leave the GPU when each render's process ends."""

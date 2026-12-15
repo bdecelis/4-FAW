@@ -23,6 +23,8 @@ Milestone 1b is done when listening picks the default method for instruments and
 
 Flash methods run first. With `--release-flash`, the runner then asks the Flash service to shut down so its GPU memory is free for ACE-Step.
 
+Flash can come from the ACE Music app or service, or from 4-FAW's built-in engine (no app needed, see [flash-engine.md](flash-engine.md)). The built-in engine frees the GPU after each render, so `--release-flash` isn't needed with it.
+
 All methods use fixed seeds (default 1234), so a run can be repeated exactly.
 
 ## Where the results go

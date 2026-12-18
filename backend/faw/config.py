@@ -68,6 +68,20 @@ class Settings:
     fluidsynth: str = field(default_factory=lambda: _env("FLUIDSYNTH", "fluidsynth"))
     soundfont: str = field(default_factory=lambda: _env("SOUNDFONT", ""))
 
+    # Source separation through audio.cpp (Milestone 1c). audiocpp_cli is the path of
+    # audio.cpp's command-line program (empty: look for audiocpp_cli on the PATH).
+    audiocpp_cli: str = field(default_factory=lambda: _env("AUDIOCPP_CLI", ""))
+    # cpu, cuda, vulkan, metal or best.
+    audiocpp_backend: str = field(default_factory=lambda: _env("AUDIOCPP_BACKEND", "best"))
+    # Extra arguments added to every audio.cpp call, e.g. "--session-option mel_band_roformer.num_overlap=2".
+    audiocpp_args: str = field(default_factory=lambda: _env("AUDIOCPP_ARGS", ""))
+    # The vocal separator: a model folder or .gguf file for audio.cpp (empty: not used).
+    vocal_separator_model: str = field(default_factory=lambda: _env("VOCAL_SEPARATOR_MODEL", ""))
+    vocal_separator_family: str = field(default_factory=lambda: _env("VOCAL_SEPARATOR_FAMILY", "mel_band_roformer"))
+    # An optional multi-stem separator (HTDemucs) used as one more way to cut stems.
+    stem_separator_model: str = field(default_factory=lambda: _env("STEM_SEPARATOR_MODEL", ""))
+    stem_separator_family: str = field(default_factory=lambda: _env("STEM_SEPARATOR_FAMILY", "htdemucs"))
+
     sample_rate: int = 48000
 
     def flash_python_path(self) -> Path:

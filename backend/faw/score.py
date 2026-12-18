@@ -154,6 +154,7 @@ class ScoreNote(BaseModel):
     start: int = Field(ge=0, description="Position in the bar, in 16th notes")
     dur: int = Field(ge=1, description="Length in 16th notes")
     pitch: int = Field(ge=0, le=127)
+    syl: str = Field(default="", description="The lyric syllable sung on this note, if any")
 
 
 class SongScore(BaseModel):
@@ -366,16 +367,21 @@ def rule_score(
     lyrics: str = "",
     seed: int = 0,
     stems: list[PlannedStem] | None = None,
+    sections: list[dict[str, Any]] | None = None,
 ) -> SongScore:
-    """A simple, valid score: stock progressions per section and a chord-tone melody."""
+    """A simple, valid score: stock progressions per section and a chord-tone melody.
+    sections, when given, fixes the song's form (name, start_bar, bars) and its length."""
     from .planner import rule_plan
 
+    if sections:
+        bars = sum(int(x["bars"]) for x in sections)
     base = rule_plan(description, bpm=bpm, key=key, beats_per_bar=beats_per_bar, bars=bars, lyrics=lyrics, max_stems=5)
     k = Key(base.key)
     heavy = bool(HEAVY.search(description))
     progs = MINOR_PROGRESSIONS if k.minor else MAJOR_PROGRESSIONS
     rng = np.random.default_rng(seed)
-    sections = _sections_for(bars)
+    if not sections:
+        sections = _sections_for(bars)
     chords: list[str] = []
     kinds: list[str] = []
     for s in sections:

@@ -27,6 +27,7 @@ class Note:
     dur: int  # 16th steps
     pitch: int
     vel: int = 96
+    lyric: str = ""  # the syllable sung on this note (vocal parts); "-" at the end carries on the word
 
 
 @dataclass
@@ -36,6 +37,7 @@ class Part:
     program: int  # General MIDI program, 0-127
     is_drum: bool = False
     notes: list[Note] = field(default_factory=list)
+    prompt: str = ""  # what the stem should sound like; kept in the MIDI file as a text event
 
     @property
     def pitched(self) -> bool:
@@ -154,7 +156,7 @@ def held_chords(score: SongScore, lo: int, hi: int, vel: int = 80) -> list[Note]
 
 def melody(score: SongScore, shift: int = 0) -> list[Note]:
     spb = score.steps_per_bar
-    return [Note(n.bar * spb + n.start, n.dur, n.pitch + shift, 100) for n in score.melody]
+    return [Note(n.bar * spb + n.start, n.dur, n.pitch + shift, 100, n.syl if shift == 0 else "") for n in score.melody]
 
 
 def percussion(score: SongScore) -> list[Note]:
@@ -182,6 +184,7 @@ def arrange(score: SongScore, stems: list[PlannedStem]) -> list[Part]:
     style = _style(score)
     parts: list[Part] = []
     for st in stems:
+        before = len(parts)
         t = st.track
         heavy_i = 1 if style == "heavy" else 0
         prompt = st.prompt.lower()
@@ -202,6 +205,8 @@ def arrange(score: SongScore, stems: list[PlannedStem]) -> list[Part]:
         elif t in ("keyboard", "strings", "synth", "brass", "woodwinds", "fx"):
             lo, hi = {"keyboard": (52, 63), "strings": (55, 66), "synth": (60, 71), "brass": (55, 66), "woodwinds": (64, 75), "fx": (72, 83)}[t]
             parts.append(Part(st.name, t, PROGRAMS[t][0], notes=held_chords(score, lo, hi, 70 if t == "synth" else 80)))
+        if len(parts) > before:
+            parts[-1].prompt = st.prompt
     return parts
 
 
@@ -234,13 +239,34 @@ def _track(events: list[tuple[int, bytes]]) -> bytes:
     return _chunk(b"MTrk", data)
 
 
-def midi_bytes(parts: list[Part], bpm: float, beats_per_bar: int = 4) -> bytes:
-    """A type-1 standard MIDI file: a tempo track, then one track per part."""
+def _text(kind: int, text: str, limit: int = 120) -> bytes:
+    data = text.encode("utf-8")[:limit]
+    return bytes([0xFF, kind]) + _vlq(len(data)) + data
+
+
+def midi_bytes(
+    parts: list[Part],
+    bpm: float,
+    beats_per_bar: int = 4,
+    *,
+    key_sharps: int | None = None,
+    minor: bool = False,
+    markers: list[tuple[int, str]] | None = None,
+    text: str = "",
+) -> bytes:
+    """A type-1 standard MIDI file: a tempo track (tempo, metre, key and section markers),
+    then one track per part. Sung syllables go in as lyric events at their notes."""
     tempo = int(round(60_000_000 / bpm))
     meta = [
         (0, b"\xff\x51\x03" + tempo.to_bytes(3, "big")),
         (0, b"\xff\x58\x04" + bytes([beats_per_bar, 2, 24, 8])),
     ]
+    if key_sharps is not None:
+        meta.append((0, b"\xff\x59\x02" + bytes([key_sharps & 0xFF, 1 if minor else 0])))
+    if text:
+        meta.append((0, _text(0x01, text, 1000)))
+    for step, name in markers or []:
+        meta.append((step * TICKS_PER_STEP, _text(0x06, name)))
     tracks = [_track(meta)]
     channels = [c for c in range(16) if c != 9]
     ci = 0
@@ -250,11 +276,15 @@ def midi_bytes(parts: list[Part], bpm: float, beats_per_bar: int = 4) -> bytes:
             ci += 1
         name = p.name.encode("utf-8")[:120]
         ev: list[tuple[int, bytes]] = [(0, b"\xff\x03" + _vlq(len(name)) + name)]
+        if p.prompt:
+            ev.append((0, _text(0x01, p.prompt, 1000)))
         if not p.is_drum:
             ev.append((0, bytes([0xC0 | ch, p.program & 0x7F])))
         for n in p.notes:
             on = n.start * TICKS_PER_STEP
             off = on + max(1, n.dur * TICKS_PER_STEP - (10 if not p.is_drum else 0))
+            if n.lyric:
+                ev.append((on, _text(0x05, n.lyric, 60)))
             ev.append((on, bytes([0x90 | ch, n.pitch & 0x7F, max(1, min(127, n.vel))])))
             ev.append((off, bytes([0x80 | ch, n.pitch & 0x7F, 0])))
         tracks.append(_track(ev))
@@ -262,9 +292,9 @@ def midi_bytes(parts: list[Part], bpm: float, beats_per_bar: int = 4) -> bytes:
     return header + b"".join(tracks)
 
 
-def write_midi(path: str | Path, parts: list[Part], bpm: float, beats_per_bar: int = 4) -> None:
+def write_midi(path: str | Path, parts: list[Part], bpm: float, beats_per_bar: int = 4, **meta: object) -> None:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_bytes(midi_bytes(parts, bpm, beats_per_bar))
+    Path(path).write_bytes(midi_bytes(parts, bpm, beats_per_bar, **meta))  # type: ignore[arg-type]
 
 
 def part_to_abc(part: Part, score: SongScore) -> str:

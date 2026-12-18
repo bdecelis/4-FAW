@@ -186,6 +186,23 @@ faw m1b --methods guide_cover --strengths 0.6,0.8    # only the guide-stem metho
 
 See [docs/milestone-1b.md](docs/milestone-1b.md) for what each method does, the new numbers in the report, and the decisions it is for.
 
+### 7. Run the Milestone 1c tests (a MIDI-first song, stems carved out)
+
+Milestone 1c makes one MIDI file the master for the whole song, sets the lyrics one syllable per note, takes the vocal out of Flash's song with a vocal separator, mutes every stem where its MIDI part is silent, and nudges stems onto the grid. It uses Flash and ACE-Step as Milestone 1b does. The vocal separator is optional: [audio.cpp](https://github.com/0xShug0/audio.cpp) with Mel-Band RoFormer, set up as [docs/milestone-1c.md](docs/milestone-1c.md) describes.
+
+```powershell
+$env:FAW_BACKEND="real"
+faw check --separator
+faw m1c --release-flash
+```
+
+```bash
+faw m1c --lyrics-file my-lyrics.txt --lyric-lines
+faw m1c --midi data/experiments/m1c-.../score/song.mid   # rerun from a MIDI master you edited in a DAW
+```
+
+See [docs/milestone-1c.md](docs/milestone-1c.md) for what changed, the output files and the decisions it is for.
+
 ## Settings
 
 All settings are environment variables.
@@ -207,6 +224,13 @@ All settings are environment variables.
 | `FAW_FLASH_HOME` | `data/flash` | The built-in engine's environment and models |
 | `FAW_FLUIDSYNTH` | `fluidsynth` | FluidSynth program for guide renders (optional) |
 | `FAW_SOUNDFONT` | empty | General MIDI `.sf2` file for FluidSynth; empty uses the built-in synth |
+| `FAW_AUDIOCPP_CLI` | empty | audio.cpp's `audiocpp_cli` program for separation (Milestone 1c); empty looks on the PATH |
+| `FAW_AUDIOCPP_BACKEND` | `best` | `cuda`, `vulkan`, `cpu`, `metal` or `best` |
+| `FAW_AUDIOCPP_ARGS` | empty | Extra arguments passed to audio.cpp |
+| `FAW_VOCAL_SEPARATOR_MODEL` | empty | Mel-Band RoFormer model file or folder; empty means no vocal separator |
+| `FAW_VOCAL_SEPARATOR_FAMILY` | `mel_band_roformer` | audio.cpp family for a model folder |
+| `FAW_STEM_SEPARATOR_MODEL` | empty | HTDemucs model file or folder (optional, experimental projects only) |
+| `FAW_STEM_SEPARATOR_FAMILY` | `htdemucs` | `htdemucs` or `htdemucs_6stems` |
 
 ## Developing
 

@@ -1,4 +1,4 @@
-"""Command line: `faw serve`, `faw check`, `faw plan`, `faw m1`, `faw m1b`, `faw flash`."""
+"""Command line: `faw serve`, `faw check`, `faw plan`, `faw m1`, `faw m1b`, `faw m1c`, `faw separate`, `faw flash`."""
 
 from __future__ import annotations
 
@@ -40,7 +40,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--reload", action="store_true")
 
     c = sub.add_parser("check", help="Check that ACE-Step and the language model are reachable")
-    c.add_argument("--flash", action="store_true", help="Also check ACE Music Flash (needed for Milestone 1b)")
+    c.add_argument("--flash", action="store_true", help="Also check ACE Music Flash (needed for Milestones 1b and 1c)")
+    c.add_argument("--separator", action="store_true", help="Also check the audio.cpp separators (Milestone 1c)")
 
     p = sub.add_parser("plan", help="Print an arrangement plan for a description")
     p.add_argument("description")
@@ -69,6 +70,27 @@ def main(argv: list[str] | None = None) -> int:
     mb.add_argument("--no-vocals", action="store_true")
     mb.add_argument("--mode", default="commercial", choices=["commercial", "experimental"])
     mb.add_argument("--release-flash", action="store_true", help="Stop the Flash service after its renders, to free GPU memory")
+
+    mc = sub.add_parser("m1c", help="Run the Milestone 1c tests (MIDI-first song, stems carved out) and write a report")
+    mc.add_argument("--description", default=None)
+    mc.add_argument("--lyrics-file", help="Lyrics with [Verse] / [Chorus] tags (UTF-8); default: a built-in verse and chorus")
+    mc.add_argument("--midi", help="Use this MIDI master instead of writing one (e.g. song.mid from an earlier run, edited in a DAW)")
+    mc.add_argument("--bpm", type=float)
+    mc.add_argument("--key")
+    mc.add_argument("--seed", type=int, default=1234)
+    mc.add_argument("--methods", default="flash_song,guide_cover")
+    mc.add_argument("--strengths", default="0.7", help="Cover strengths for the guide method")
+    mc.add_argument("--lyric-lines", action="store_true", help="Also write the lyrics into Flash's score as ABC w: lines")
+    mc.add_argument("--no-extract-vocal", action="store_true", help="Skip ACE-Step's extract vocal (kept by default to compare with the separated one)")
+    mc.add_argument("--no-lock", action="store_true", help="Don't move stems onto their parts' note starts")
+    mc.add_argument("--no-gate", action="store_true", help="Don't mute stems where their parts are silent")
+    mc.add_argument("--mode", default="commercial", choices=["commercial", "experimental"])
+    mc.add_argument("--release-flash", action="store_true", help="Stop the Flash service after its render, to free GPU memory")
+
+    sp = sub.add_parser("separate", help="Split an audio file with the audio.cpp separator (vocals, or stems with --stems)")
+    sp.add_argument("audio")
+    sp.add_argument("--out", default="separated", help="Folder for the stems (default: ./separated)")
+    sp.add_argument("--stems", action="store_true", help="Use the multi-stem separator (FAW_STEM_SEPARATOR_MODEL) instead")
 
     fl = sub.add_parser("flash", help="Set up and check the built-in ACE Music Flash engine (no ACE Music app needed)")
     fsub = fl.add_subparsers(dest="flash_cmd", required=True)
@@ -112,6 +134,12 @@ def main(argv: list[str] | None = None) -> int:
                 "fluidsynth" if fluidsynth_available(settings.fluidsynth, settings.soundfont) else "built-in synth"
             )
             ok = ok and bool(out["flash"].get("ok"))
+        if args.separator:
+            from .separate import get_separators
+
+            seps = get_separators(settings)
+            out["separators"] = {role: (seps[role].check() if seps[role] else {"ok": False, "error": seps["why"].get(role)}) for role in ("vocals", "stems")}
+            ok = ok and bool(out["separators"]["vocals"].get("ok"))
         print(json.dumps(out, indent=2, default=str))
         return 0 if ok else 1
 
@@ -201,6 +229,72 @@ def main(argv: list[str] | None = None) -> int:
         )
         report = runner.run(opts, _print_progress)
         print(f"\nReport: {report['output_folder']}/report.md")
+        return 0
+
+    if args.cmd == "m1c":
+        from pathlib import Path
+
+        from .experiments_m1c import DEFAULT_DESCRIPTION as M1C_DESCRIPTION
+        from .experiments_m1c import DEFAULT_LYRICS as M1C_LYRICS
+        from .experiments_m1c import M1cOptions, M1cRunner
+        from .models import get_music_model
+        from .models.flash_api import get_flash_model
+        from .planner import Planner
+        from .project_store import ProjectStore
+        from .registry import Registry
+        from .separate import get_separators
+
+        runner = M1cRunner(
+            ProjectStore(settings.data_dir),
+            get_music_model(settings),
+            get_flash_model(settings),
+            Planner(settings),
+            Registry.load(),
+            settings.data_dir / "experiments",
+            separators=get_separators(settings),
+            fluidsynth=settings.fluidsynth,
+            soundfont=settings.soundfont,
+        )
+        opts = M1cOptions(
+            description=args.description or M1C_DESCRIPTION,
+            lyrics=Path(args.lyrics_file).read_text(encoding="utf-8") if args.lyrics_file else M1C_LYRICS,
+            midi=args.midi,
+            bpm=args.bpm,
+            key=args.key,
+            base_seed=args.seed,
+            methods=tuple(x.strip() for x in args.methods.split(",") if x.strip()),
+            cover_strengths=tuple(float(x) for x in args.strengths.split(",") if x.strip()),
+            lyric_lines=args.lyric_lines,
+            compare_extract=not args.no_extract_vocal,
+            lock=not args.no_lock,
+            gate=not args.no_gate,
+            mode=args.mode,
+            release_flash=args.release_flash,
+        )
+        report = runner.run(opts, _print_progress)
+        print(f"\nReport: {report['output_folder']}/report.md")
+        return 0
+
+    if args.cmd == "separate":
+        from pathlib import Path
+
+        from . import audio as au
+        from .separate import SeparatorError, get_separators
+
+        sep = get_separators(settings)["stems" if args.stems else "vocals"]
+        if sep is None:
+            print("No separator is set up. Set FAW_AUDIOCPP_CLI and FAW_VOCAL_SEPARATOR_MODEL (or FAW_STEM_SEPARATOR_MODEL); see docs/milestone-1c.md.")
+            return 1
+        x = au.read_audio(args.audio, 44100)
+        try:
+            stems = sep.separate(x, 44100)
+        except SeparatorError as e:
+            print(e)
+            return 1
+        out_dir = Path(args.out)
+        for name, y in stems.items():
+            au.write_wav(out_dir / f"{name}.wav", y, 44100)
+            print(f"Wrote {out_dir / (name + '.wav')}")
         return 0
 
     return 1

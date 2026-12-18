@@ -196,6 +196,21 @@
       "checksum": null,
       "adapter": null,
       "notes": "Optional. Milestone 1b uses it, when installed, to check whether a stem plays its written notes."
+    },
+    {
+      "id": "mel-band-roformer",
+      "name": "Mel-Band RoFormer (via audio.cpp)",
+      "kind": "separation",
+      "tasks": ["separate"],
+      "licence": "MIT (weights, per audio.cpp's model licence table); audio.cpp itself is Apache 2.0",
+      "tier": "open",
+      "conditions": [],
+      "training_data": "Not stated on the model card",
+      "hardware": "CUDA, Vulkan, Metal or CPU through audio.cpp",
+      "source": "https://huggingface.co/mlx-community/mel-roformer-mlx",
+      "checksum": null,
+      "adapter": "audiocpp",
+      "notes": "Splits the vocal out of a mixed song. Milestone 1c uses it for the vocal stem. Licence read from audio.cpp's table (docs/model_licenses.md, checked 18 Dec 2026), not from the model card itself: confirm before any shared or paid use."
     }
   ]
 }

@@ -219,7 +219,7 @@ All settings are environment variables.
 | `FAW_LLM_URL` | `http://127.0.0.1:11434` | Language model server |
 | `FAW_LLM_MODEL` | `gpt-oss:20b` | Model name on that server |
 | `FAW_FLASH_URL` | `http://127.0.0.1:23765` | ACE Music V1 Flash service (Milestone 1b) |
-| `FAW_FLASH_TIMEOUT_S` | `900` | Longest wait for one Flash render |
+| `FAW_FLASH_TIMEOUT_S` | `2400` | Longest wait for one Flash render |
 | `FAW_FLASH_ENGINE` | `auto` | `builtin` (4-FAW runs Flash itself), `service`, or `auto`: built in once `faw flash setup` has run. More in [docs/flash-engine.md](docs/flash-engine.md) |
 | `FAW_FLASH_HOME` | `data/flash` | The built-in engine's environment and models |
 | `FAW_FLUIDSYNTH` | `fluidsynth` | FluidSynth program for guide renders (optional) |

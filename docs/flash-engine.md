@@ -49,7 +49,7 @@ faw m1c
 | `FAW_FLASH_MODELS` | `FAW_FLASH_HOME/models` | Use model folders you already have, for example the desktop app's |
 | `FAW_FLASH_LM_BACKEND` | `transformers` | The language-model runtime. `vllm` is faster on Linux if you install vLLM into the Flash environment |
 | `FAW_FLASH_STAGED` | `1` | `0` keeps the language model and the DiT on the GPU together (faster, needs more memory) |
-| `FAW_FLASH_TIMEOUT_S` | `900` | Longest wait for one render; the run is stopped after that |
+| `FAW_FLASH_TIMEOUT_S` | `2400` | Longest wait for one render; the run is stopped after that |
 
 If you already have the desktop app, you can point `FAW_FLASH_MODELS` at its models folder and skip the download. That folder needs the BF16 `lm/` folder as well as `dit/` and `decoder/`, because the Transformers runtime doesn't read the INT8 one.
 

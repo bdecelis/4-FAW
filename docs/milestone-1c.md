@@ -56,7 +56,13 @@ faw check --separator
 
 ## Run it
 
-Flash and ACE-Step need to be set up as for Milestone 1b.
+Flash and ACE-Step need to be set up as for Milestone 1b, and ACE-Step's API server must be running before you start (README, step 2). ACE-Step cuts the instruments out of Flash's song, makes the comparison vocal, and restyles the guide stems. `faw m1c` checks that it can reach ACE-Step (and the Flash service, if that's the engine in use) before it starts, and stops with a message saying how to start it if it can't.
+
+If ACE-Step fails after Flash has rendered, the parts done so far go into the report and Flash's song stays in the run folder. `--reuse <run folder>` runs again from that folder's MIDI master and Flash song, without rendering Flash again:
+
+```powershell
+faw m1c --reuse data\experiments\m1c-20261219-050912
+```
 
 ```powershell
 $env:FAW_BACKEND="real"

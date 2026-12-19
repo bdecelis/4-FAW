@@ -42,10 +42,32 @@ def _flash_problem(flash, methods) -> str | None:
     return None if res.get("ok") else str(res.get("detail") or "ACE Music Flash isn't ready.")
 
 
+ACESTEP_START = """Start ACE-Step's API server with the base model first (README, step 2), in its own folder:
+    $env:ACESTEP_CONFIG_PATH="acestep-v15-base"; uv run acestep-api      (Windows PowerShell)
+    ACESTEP_CONFIG_PATH=acestep-v15-base uv run acestep-api              (Linux)
+Leave it running, then run this again. `faw check` shows whether 4-FAW can reach it."""
+
+
+def _acestep_problem(runner, opts) -> str | None:
+    """Why ACE-Step can't be used for this run, or None."""
+    uses = runner.acestep_uses(opts)
+    if not uses:
+        return None
+    res = runner.model.check()
+    if res.get("ok"):
+        return None
+    detail = str(res.get("detail") or "ACE-Step isn't ready.").rstrip(".")
+    return f"{detail}.\nThis run uses ACE-Step for {'; '.join(uses)}.\n{ACESTEP_START}"
+
+
 def _run_experiment(runner, opts) -> int:
+    import httpx
+
+    from .models.acestep_api import AceStepError
     from .models.flash_api import FlashError
 
-    problem = _flash_problem(runner.flash, opts.methods)
+    reusing = bool(getattr(opts, "flash_wav", None))
+    problem = (None if reusing else _flash_problem(runner.flash, opts.methods)) or _acestep_problem(runner, opts)
     if problem:
         print(problem)
         return 1
@@ -53,6 +75,13 @@ def _run_experiment(runner, opts) -> int:
         report = runner.run(opts, _print_progress)
     except FlashError as e:
         print(f"\n{e}")
+        return 1
+    except (AceStepError, httpx.HTTPError) as e:
+        print(f"\nACE-Step failed: {e}")
+        out = getattr(runner, "last_out", None)
+        song = out / "flash_song" / "00-flash-full-mix.wav" if out else None
+        if song is not None and song.is_file() and hasattr(opts, "flash_wav"):
+            print(f"Flash's song is saved. To try again without rendering it again:\n    faw m1c --reuse {out}")
         return 1
     print(f"\nReport: {report['output_folder']}/report.md")
     return 0
@@ -103,6 +132,7 @@ def main(argv: list[str] | None = None) -> int:
     mc.add_argument("--description", default=None)
     mc.add_argument("--lyrics-file", help="Lyrics with [Verse] / [Chorus] tags (UTF-8); default: a built-in verse and chorus")
     mc.add_argument("--midi", help="Use this MIDI master instead of writing one (e.g. song.mid from an earlier run, edited in a DAW)")
+    mc.add_argument("--reuse", metavar="RUN_FOLDER", help="Reuse an earlier run's MIDI master and Flash song instead of rendering Flash again")
     mc.add_argument("--bpm", type=float)
     mc.add_argument("--key")
     mc.add_argument("--seed", type=int, default=1234)
@@ -281,10 +311,20 @@ def main(argv: list[str] | None = None) -> int:
             fluidsynth=settings.fluidsynth,
             soundfont=settings.soundfont,
         )
+        midi, flash_wav = args.midi, None
+        if args.reuse:
+            prev = Path(args.reuse)
+            flash_wav = str(prev / "flash_song" / "00-flash-full-mix.wav")
+            midi = midi or str(prev / "score" / "song.mid")
+            missing = [f for f in (flash_wav, midi) if not Path(f).is_file()]
+            if missing:
+                print(f"Can't reuse {prev}: {', '.join(missing)} not found. Use a run folder whose Flash render finished.")
+                return 1
         opts = M1cOptions(
             description=args.description or M1C_DESCRIPTION,
             lyrics=Path(args.lyrics_file).read_text(encoding="utf-8") if args.lyrics_file else M1C_LYRICS,
-            midi=args.midi,
+            midi=midi,
+            flash_wav=flash_wav,
             bpm=args.bpm,
             key=args.key,
             base_seed=args.seed,

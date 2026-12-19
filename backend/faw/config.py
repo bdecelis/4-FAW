@@ -47,7 +47,7 @@ class Settings:
 
     # ACE Music V1 Flash local service (Milestone 1b), started with `acemusic service start`.
     flash_url: str = field(default_factory=lambda: _env("FLASH_URL", "http://127.0.0.1:23765"))
-    flash_timeout_s: float = field(default_factory=lambda: float(_env("FLASH_TIMEOUT_S", "900")))
+    flash_timeout_s: float = field(default_factory=lambda: float(_env("FLASH_TIMEOUT_S", "2400")))
     # How 4-FAW runs Flash: "builtin" runs the models itself from the environment that
     # `faw flash setup` makes (no ACE Music app, no service); "service" talks to the
     # service above; "auto" uses the built-in engine once it is set up, else the service.

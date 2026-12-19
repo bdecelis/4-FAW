@@ -138,14 +138,37 @@ def vocal_split(stems: dict[str, np.ndarray], mix: np.ndarray) -> tuple[np.ndarr
 # Which separated stem stands in for which planned track (HTDemucs names).
 DEMUCS_FOR_TRACK = {"drums": "drums", "percussion": "drums", "bass": "bass", "guitar": "guitar", "keyboard": "piano"}
 
+# DeFormer's twelve stems: which ones make up each planned track (summed when several).
+DEFORMER_FOR_TRACK = {
+    "drums": ["drums"],
+    "percussion": ["drums", "pitched_perc"],
+    "bass": ["bass"],
+    "guitar": ["e_guitar", "ac_guitar"],
+    "keyboard": ["piano"],
+    "synth": ["keys"],
+    "strings": ["strings"],
+    "brass": ["wind"],
+    "woodwinds": ["wind"],
+    "fx": ["sfx"],
+}
 
-def stem_for_track(stems: dict[str, np.ndarray], track: str) -> str | None:
+
+def stems_for_track(stems: dict[str, np.ndarray], track: str) -> list[str]:
+    """The separated stems that stand in for a planned track (several are summed)."""
+    if track in ("vocals", "backing_vocals"):
+        k = next((k for k in stems if "vocal" in k), None)
+        return [k] if k else []
+    if "e_guitar" in stems or "pitched_perc" in stems:  # DeFormer's names
+        return [k for k in DEFORMER_FOR_TRACK.get(track, []) if k in stems]
     want = DEMUCS_FOR_TRACK.get(track)
     if want and want in stems:
-        return want
-    if track in ("vocals", "backing_vocals"):
-        return next((k for k in stems if "vocal" in k), None)
-    return "other" if "other" in stems else None
+        return [want]
+    return ["other"] if "other" in stems else []
+
+
+def stem_for_track(stems: dict[str, np.ndarray], track: str) -> str | None:
+    keys = stems_for_track(stems, track)
+    return keys[0] if keys else None
 
 
 def get_separators(settings: Any) -> dict[str, Any]:
@@ -157,6 +180,16 @@ def get_separators(settings: Any) -> dict[str, Any]:
         ("vocals", settings.vocal_separator_model, settings.vocal_separator_family),
         ("stems", settings.stem_separator_model, settings.stem_separator_family),
     ):
+        if role == "stems" and family.strip().lower() == "deformer":
+            from .deformer import DeformerSeparator
+
+            dsep = DeformerSeparator.from_settings(settings)
+            chk = dsep.check()
+            if chk["ok"]:
+                out[role] = dsep
+            else:
+                out["why"][role] = chk.get("error", "not ready")
+            continue
         if not model:
             out["why"][role] = "no model set"
             continue

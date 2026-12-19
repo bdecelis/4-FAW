@@ -16,7 +16,7 @@ from faw import flash_runner, flash_setup
 from faw.cli import main as cli_main
 from faw.config import Settings
 from faw.models.flash_api import FlashError, FlashModel, MockFlash, get_flash_model
-from faw.models.flash_local import LocalFlash, builtin_ready, run_runner
+from faw.models.flash_local import LocalFlash, builtin_ready, find_builtin, run_runner
 
 FAKE_RUNNER = r'''
 import argparse, json, sys, time
@@ -93,6 +93,59 @@ def test_engine_choice(tmp_path):
         get_flash_model(_settings(tmp_path, flash_engine="comfy"))
 
 
+def _ready_home(home: Path) -> Path:
+    py = home / "venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    py.parent.mkdir(parents=True, exist_ok=True)
+    py.write_text("")
+    _models(home / "models")
+    return home
+
+
+def test_find_builtin_looks_beside_the_code(tmp_path, monkeypatch):
+    # The engine was set up from another folder than the one faw runs from.
+    monkeypatch.delenv("FAW_FLASH_HOME", raising=False)
+    s = Settings(data_dir=tmp_path / "here", backend="real", flash_home=tmp_path / "here" / "flash")
+    other = _ready_home(tmp_path / "backend" / "data" / "flash")
+    found = find_builtin(s, places=[tmp_path / "nowhere", other])
+    assert found is not None and found.flash_home == other.resolve()
+    assert builtin_ready(found)
+    # A ready engine at the default place wins, and nothing is found when none is ready.
+    assert find_builtin(s, places=[tmp_path / "nowhere"]) is None
+    _ready_home(s.flash_home)
+    assert find_builtin(s, places=[other]) is s
+    # An explicit FAW_FLASH_HOME is never second-guessed.
+    monkeypatch.setenv("FAW_FLASH_HOME", str(tmp_path / "set"))
+    assert find_builtin(Settings(data_dir=tmp_path, backend="real", flash_home=tmp_path / "set"), places=[other]) is None
+
+
+def test_service_refused_says_how_to_fix(tmp_path):
+    import httpx
+
+    from faw.project_store import Grid
+
+    def refuse(request):
+        raise httpx.ConnectError("[WinError 10061] No connection could be made", request=request)
+
+    s = Settings(data_dir=tmp_path, backend="real", flash_home=tmp_path / "flash", flash_url="http://127.0.0.1:23765")
+    m = FlashModel(s, client=httpx.Client(base_url=s.flash_url, transport=httpx.MockTransport(refuse)))
+    with pytest.raises(FlashError) as e:
+        m.render(abc="X:1", caption="c", lyrics="", grid=Grid(bpm=120, beats_per_bar=4, bars=1, sample_rate=48000, key="C major"))
+    msg = str(e.value)
+    assert "faw flash setup" in msg and "FAW_FLASH_HOME" in msg and str(s.flash_home) in msg
+    assert not m.check()["ok"] and "faw flash setup" in m.check()["detail"]
+
+
+def test_m1c_stops_early_when_flash_is_unreachable(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FAW_BACKEND", "real")
+    monkeypatch.setenv("FAW_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("FAW_FLASH_HOME", str(tmp_path / "flash"))
+    monkeypatch.setenv("FAW_FLASH_URL", "http://127.0.0.1:9")
+    assert cli_main(["m1c"]) == 1
+    out = capsys.readouterr().out
+    assert "faw flash setup" in out and "Traceback" not in out
+    assert not (tmp_path / "experiments").exists() or not any((tmp_path / "experiments").iterdir())
+
+
 def test_default_paths(tmp_path):
     s = Settings(data_dir=tmp_path, flash_home=tmp_path / "flash")
     assert s.flash_models_path() == tmp_path / "flash" / "models"
@@ -162,14 +215,15 @@ def test_setup_plan_windows(tmp_path):
     assert cmds[0].startswith("py -3.13 -m venv")
     assert any("torch==2.14.0" in c and "whl/cu130" in c for c in cmds)
     assert any("acemusic @ https://github.com/ACE-Music/ACE-Music-V1-Flash/archive/refs/tags/v0.2.2.zip" in c for c in cmds)
-    assert not any("flash-linear-attention" in c for c in cmds)
+    # The speed-ups are optional steps after Flash's code (Triton for Windows first).
+    assert any("triton-windows==3.8.0.post29" in c for c in cmds) and any("flash-linear-attention" in c for c in cmds)
 
 
 def test_setup_plan_linux_uv_and_cpu(tmp_path):
     s = Settings(data_dir=tmp_path, flash_home=tmp_path / "flash")
     steps = flash_setup.plan_setup(s, base_python=None, use_uv=True, platform="linux")
     assert steps[0].cmd[:2] == ["uv", "venv"]
-    assert steps[-1].optional and "flash-linear-attention>=0.6" in steps[-1].cmd
+    assert any(st.optional and "flash-linear-attention>=0.6,<0.7" in st.cmd for st in steps)
     cpu = flash_setup.plan_setup(s, base_python=["python3.12"], use_uv=False, cpu=True, platform="linux")
     assert any(flash_setup.CPU_TORCH_INDEX in st.cmd for st in cpu)
     with pytest.raises(RuntimeError):

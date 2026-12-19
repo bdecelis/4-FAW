@@ -16,7 +16,7 @@ Reading the Milestone 1b code (an inference, not a measurement): the default lyr
 
 1. **The MIDI master.** Every part goes into one multi-track MIDI file (`score/song.mid`) on one tempo and bar grid. It also holds the key signature, a marker at the start of each section, each part's sound prompt, and the lyrics, one syllable per vocal note as MIDI lyric events. Every score Flash reads, and every guide render, is made from this file. You can open it in any DAW, change notes, lyrics or sections, and run the test again from your edited file with `--midi`.
 2. **Sung lyrics.** The song's form now comes from the lyrics: each lyric line gets two bars (more if it has many syllables), with room to breathe between lines, plus a four-bar intro and outro. The melody is written to the syllables: one note per syllable, chord tones on the strong beats and at the ends of lines, rising through the first half of a line and falling at the end, and each section in its own range (the chorus sits higher). A line that repeats gets the same tune. Flash gets the lyrics with one tag per section and a two-voice score (`V:1` vocal, `V:2` the chord roots). With `--lyric-lines`, the syllables are also written under the vocal notes as ABC `w:` lines, to test whether Flash follows them more closely.
-3. **A cleaner vocal stem.** The vocal now comes out of Flash's song through a vocal separator, Mel-Band RoFormer, run by [audio.cpp](https://github.com/0xShug0/audio.cpp). ACE-Step's extract still runs for comparison (turn it off with `--no-extract-vocal`). The rest of the song, minus the vocal, is the instrumental the instruments are cut from: by HTDemucs if you set it up (experimental projects only, see Licences), otherwise by ACE-Step's extract.
+3. **A cleaner vocal stem.** The vocal now comes out of Flash's song through a vocal separator, Mel-Band RoFormer, run by [audio.cpp](https://github.com/0xShug0/audio.cpp). ACE-Step's extract still runs for comparison (turn it off with `--no-extract-vocal`). The rest of the song, minus the vocal, is the instrumental the instruments are cut from: by HTDemucs or DeFormer if you set one up (experimental projects only, see Licences), otherwise by ACE-Step's extract.
 4. **Muting by the MIDI.** Each stem is muted wherever its MIDI part is silent for more than 0.3 seconds, with short fades so nothing clicks. This trims bleed in every stem, the vocal included. Both versions are saved, so you can hear what the muting took away.
 5. **The timing check.** Each stem's note starts are compared with its MIDI part. If the whole stem sits early or late, it is moved; then each section is checked on its own and moved by up to 80 ms where it drifts, with crossfades at the joins. Moves under 6 ms are left alone. Flash's full song is also moved onto the grid before anything is cut from it.
 
@@ -52,11 +52,24 @@ faw check --separator
 | `FAW_VOCAL_SEPARATOR_MODEL` | empty | Mel-Band RoFormer model file or folder; empty means no vocal separator |
 | `FAW_VOCAL_SEPARATOR_FAMILY` | `mel_band_roformer` | audio.cpp family, only needed for a model folder |
 | `FAW_STEM_SEPARATOR_MODEL` | empty | HTDemucs model file or folder (optional) |
-| `FAW_STEM_SEPARATOR_FAMILY` | `htdemucs` | `htdemucs` or `htdemucs_6stems` |
+| `FAW_STEM_SEPARATOR_FAMILY` | `htdemucs` | `htdemucs`, `htdemucs_6stems`, or `deformer` (see below) |
+
+**Optional and experimental: DeFormer** cuts the instrumental into 12 stems (drums, bass, vocals, piano, acoustic and electric guitar, wind, pitched percussion, keys, sitar, effects and strings), which matches the parts of a song better than HTDemucs's four or six. Guitar gets the electric and acoustic guitar stems together, synth gets keys, and so on. DeFormer runs in a Python environment of its own; [getting-started-windows.md](getting-started-windows.md#6-deformer-optional-experimental-non-commercial) lists every step, including accepting its Hugging Face access form. Its code and checkpoints are CC BY-NC 4.0, non-commercial, so it runs only in experimental projects, and the report says when a run's stems came from it:
+
+```powershell
+faw m1c --mode experimental --stem-separator deformer
+faw separate song.wav --stems --stem-separator deformer --out separated
+```
 
 ## Run it
 
-Flash and ACE-Step need to be set up as for Milestone 1b.
+Flash and ACE-Step need to be set up as for Milestone 1b, and ACE-Step's API server must be running before you start. `Start-4FAW.cmd` or `faw start` starts it for you; see [getting-started-windows.md](getting-started-windows.md). ACE-Step cuts the instruments out of Flash's song, makes the comparison vocal, and restyles the guide stems. `faw m1c` checks that it can reach ACE-Step (and the Flash service, if that's the engine in use) before it starts, and stops with a message saying how to start it if it can't.
+
+If ACE-Step fails after Flash has rendered, the parts done so far go into the report and Flash's song stays in the run folder. `--reuse <run folder>` runs again from that folder's MIDI master and Flash song, without rendering Flash again:
+
+```powershell
+faw m1c --reuse data\experiments\m1c-20261219-050912
+```
 
 ```powershell
 $env:FAW_BACKEND="real"
@@ -126,4 +139,5 @@ Fill in `listening-sheet.csv` with your picks and notes.
 
 - **Mel-Band RoFormer:** MIT, as listed in audio.cpp's model licence table (checked 18 Dec 2026), not read from the model's own card. Confirm it before any shared or paid use. audio.cpp itself is Apache 2.0.
 - **HTDemucs:** the code is MIT, but the registry keeps the weights as unclear, so commercial projects skip it and ACE-Step cuts every instrument instead.
+- **DeFormer:** CC BY-NC 4.0 for its code and checkpoints (its repository's README and its Hugging Face page, checked 19 Dec 2026). Non-commercial means not primarily intended for commercial advantage or money, and the licence says nothing separate about what the model makes, so treat music made with its stems as not for sale. Only experimental projects can use it. This is a reading of the licence, not legal advice.
 - **ACE Music V1 Flash:** unchanged from Milestone 1b. Its Community License asks for a separate written licence for an app whose main purpose is making music; see [flash-engine.md](flash-engine.md).

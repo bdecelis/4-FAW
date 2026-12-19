@@ -358,3 +358,80 @@ def test_cli_parses_m1c(monkeypatch, tmp_path):
     o = seen["opts"]
     assert o.lyrics.startswith("[Verse]") and o.cover_strengths == (0.5, 0.9) and o.lyric_lines and not o.gate and o.lock
 
+
+
+# -- when ACE-Step isn't there -----------------------------------------------------------------------
+
+
+class _DownModel(MockModel):
+    """ACE-Step that refuses every connection, after Flash has rendered."""
+
+    def check(self):
+        return {"ok": False, "detail": "Cannot reach ACE-Step at http://127.0.0.1:8001: [WinError 10061] refused"}
+
+    def generate(self, req, progress=None):
+        import httpx
+
+        raise httpx.ConnectError("[WinError 10061] No connection could be made")
+
+
+def test_m1c_stops_before_flash_when_acestep_is_down(store, registry, mock_settings, tmp_path, capsys):
+    from faw import cli
+
+    runner = M1cRunner(store, _DownModel(), MockFlash(), Planner(mock_settings), registry, tmp_path / "exp", separators=get_separators(mock_settings))
+    assert cli._run_experiment(runner, M1cOptions(description=HEAVY, lyrics=LYRICS)) == 1
+    out = capsys.readouterr().out
+    assert "Cannot reach ACE-Step" in out and "acestep-api" in out and "Traceback" not in out
+    assert not (tmp_path / "exp").exists()
+    # Only the parts that need it are named; with both separators and no comparison, nothing does.
+    seps = dict(get_separators(mock_settings), stems=object())
+    r2 = M1cRunner(store, _DownModel(), MockFlash(), Planner(mock_settings), registry, tmp_path / "exp", separators=seps)
+    assert r2.acestep_uses(M1cOptions(methods=("flash_song",), compare_extract=False, mode="experimental")) == []
+    assert len(r2.acestep_uses(M1cOptions())) == 3
+
+
+def test_m1c_keeps_the_flash_song_when_acestep_fails_mid_run(store, registry, mock_settings, tmp_path, capsys):
+    from faw import cli
+
+    runner = M1cRunner(store, _DownModel(), MockFlash(), Planner(mock_settings), registry, tmp_path / "exp", separators=get_separators(mock_settings))
+    runner.acestep_uses = lambda opts: []  # pretend the check passed, then ACE-Step goes away
+    report = runner.run(M1cOptions(description=HEAVY, lyrics=LYRICS, intro_bars=1, outro_bars=1))
+    out = tmp_path / "exp" / report["output_folder"].split("/")[-1]
+    fs = report["methods"]["flash_song"]
+    assert "vocals (separated)" in fs["stems"] and "vocals (ACE-Step extract)" not in fs["stems"]
+    assert any("no comparison" in n for n in fs["notes"]) and any("instruments from there on are missing" in n for n in fs["notes"])
+    assert "guide_cover_70" not in report["methods"] and report["problems"]
+    md = (out / "report.md").read_text(encoding="utf-8")
+    assert "**Problems:**" in md and (out / "flash_song" / "00-flash-full-mix.wav").is_file()
+
+    # Without a vocal separator the run can't go on; the CLI says how to skip the render next time.
+    r3 = M1cRunner(store, _DownModel(), MockFlash(), Planner(mock_settings), registry, tmp_path / "exp3", separators={"why": {}})
+    r3.acestep_uses = lambda opts: []
+    assert cli._run_experiment(r3, M1cOptions(description=HEAVY, lyrics=LYRICS, intro_bars=1, outro_bars=1, methods=("flash_song",))) == 1
+    printed = capsys.readouterr().out
+    assert "ACE-Step failed" in printed and "faw m1c --reuse" in printed
+
+
+def test_m1c_reuse_skips_the_flash_render(store, registry, mock_settings, tmp_path, monkeypatch):
+    from faw import cli
+
+    runner = M1cRunner(store, MockModel(), MockFlash(), Planner(mock_settings), registry, tmp_path / "exp", separators=get_separators(mock_settings))
+    first = runner.run(M1cOptions(description=HEAVY, lyrics=LYRICS, intro_bars=1, outro_bars=1, methods=("flash_song",), compare_extract=False))
+    prev = tmp_path / "exp" / first["output_folder"].split("/")[-1]
+
+    class NoRender(MockFlash):
+        def render(self, **kw):
+            raise AssertionError("Flash should not render when reusing")
+
+    r2 = M1cRunner(store, MockModel(), NoRender(), Planner(mock_settings), registry, tmp_path / "exp", separators=get_separators(mock_settings))
+    again = r2.run(M1cOptions(description=HEAVY, midi=str(prev / "score/song.mid"), flash_wav=str(prev / "flash_song/00-flash-full-mix.wav"), methods=("flash_song",), compare_extract=False))
+    assert any("reused" in n for n in again["methods"]["flash_song"]["notes"])
+    assert again["score"]["bars"] == first["score"]["bars"]
+
+    # The CLI flag fills in both paths, and refuses a folder without a Flash song.
+    seen = {}
+    monkeypatch.setattr(M1cRunner, "run", lambda self, opts, progress: seen.setdefault("opts", opts) and {"output_folder": "x"})
+    monkeypatch.setenv("FAW_DATA_DIR", str(tmp_path))
+    assert cli.main(["m1c", "--reuse", str(prev)]) == 0
+    assert seen["opts"].flash_wav.endswith("00-flash-full-mix.wav") and seen["opts"].midi.endswith("song.mid")
+    assert cli.main(["m1c", "--reuse", str(tmp_path / "nothing")]) == 1

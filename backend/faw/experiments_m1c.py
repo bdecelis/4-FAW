@@ -38,6 +38,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+import httpx
 import numpy as np
 
 from . import analysis
@@ -48,6 +49,7 @@ from .experiments import DEFAULT_LYRICS_A, _mean, _noop, _slug, _sub
 from .experiments_m1b import _Ctx, _full_caption, _melody_seconds, _part_seconds, M1bRunner
 from .lyrics import apply_lyrics, flash_score_abc
 from .midi import read_midi, score_from_midi, write_song_midi
+from .models.acestep_api import AceStepError
 from .models.base import GenRequest
 from .pipeline import StemBuilder
 from .planner import Planner, PlannedStem
@@ -55,7 +57,7 @@ from .project_store import Grid, Project, ProjectStore
 from .registry import LicenceError, Registry
 from .render import render_parts
 from .score import check_score
-from .separate import MockSeparator, SeparatorError, stem_for_track, vocal_split
+from .separate import MockSeparator, SeparatorError, stems_for_track, vocal_split
 
 Progress = Callable[[float, str], None]
 
@@ -68,6 +70,9 @@ Take me home tonight
 Through the neon and the rain
 Take me home tonight
 I won't walk these streets again"""
+
+# What a failed ACE-Step call raises: its own error, or httpx's when the server isn't there.
+ACESTEP_ERRORS = (AceStepError, httpx.HTTPError)
 
 VOCAL_CAPTION = "Clear lead vocal, every word sung clearly, one syllable per note."
 
@@ -86,6 +91,7 @@ class M1cOptions:
     base_seed: int = 1234
     methods: tuple[str, ...] = tuple(METHODS)
     midi: str | None = None  # a MIDI master to use instead of writing one
+    flash_wav: str | None = None  # Flash's song from an earlier run, used instead of a new render
     lyric_lines: bool = False  # also put the lyrics in the score as ABC w: lines
     bars_per_line: int = 2
     intro_bars: int = 4
@@ -117,13 +123,30 @@ class M1cRunner(M1bRunner):
         super().__init__(store, model, flash, planner, registry, out_root, fluidsynth=fluidsynth, soundfont=soundfont)
         self.separators = separators or {}
 
+    def acestep_uses(self, opts: M1cOptions) -> list[str]:
+        """What this run needs ACE-Step for (empty: it can run without ACE-Step)."""
+        uses: list[str] = []
+        if "flash_song" in opts.methods:
+            if opts.compare_extract:
+                uses.append("the extracted vocal it compares with the separated one (--no-extract-vocal skips it)")
+            elif self.separators.get("vocals") is None:
+                uses.append("the vocal, because no vocal separator is set up")
+            if self.separators.get("stems") is None or opts.mode != "experimental":
+                uses.append("cutting the instruments out of Flash's song")
+        if "guide_cover" in opts.methods:
+            uses.append("restyling the guide stems (the guide_cover method)")
+        return uses
+
     # -- the whole run ---------------------------------------------------------------
     def run(self, opts: M1cOptions, progress: Progress = _noop) -> dict[str, Any]:  # type: ignore[override]
         for m in opts.methods:
             if m not in METHODS:
                 raise ValueError(f"Unknown method {m!r}; use {list(METHODS)}")
+        if opts.flash_wav and not Path(opts.flash_wav).is_file():
+            raise FileNotFoundError(f"No Flash song at {opts.flash_wav}")
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         out = self.out_root / f"m1c-{stamp}"
+        self.last_out = out
         sdir = out / "score"
         sdir.mkdir(parents=True, exist_ok=True)
 
@@ -217,7 +240,10 @@ class M1cRunner(M1bRunner):
             else:
                 for s in opts.cover_strengths:
                     key = f"guide_cover_{int(round(s * 100))}"
-                    report["methods"][key] = self._guide_cover_m1c(ctx, s, key, vocal, span())
+                    try:
+                        report["methods"][key] = self._guide_cover_m1c(ctx, s, key, vocal, span())
+                    except ACESTEP_ERRORS as e:
+                        report.setdefault("problems", []).append(f"{METHODS['guide_cover']} at {s} didn't run, because ACE-Step failed: {e}")
 
         report["summary"] = summarise(report)
         (out / "results.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
@@ -298,12 +324,19 @@ class M1cRunner(M1bRunner):
         mdir = ctx.out / "flash_song"
         caption = (_full_caption(ctx.plan) + ". " + VOCAL_CAPTION)[:1000] if ctx.score.lyrics else _full_caption(ctx.plan)
         flash_parts = [ctx.parts[s.name] for s in ctx.plan.stems if s.name in ctx.parts]
-        progress(0.0, "Flash song: rendering the score and lyrics")
-        mix, mix_tid, mix_take, info = self._flash_render(
-            project, ctx, abc=ctx.abc, caption=caption, lyrics=ctx.score.lyrics, parts=flash_parts, seed=opts.base_seed,
-            track="full mix (Flash)", role="mix", progress=_sub(progress, 0, 0.35),
-        )
-        project.update_track(mix_tid, mute=1)
+        notes_out: list[str] = []
+        if opts.flash_wav:
+            progress(0.0, "Flash song: reusing the earlier render")
+            mix = au.fit_length(au.read_audio(opts.flash_wav, sr), ctx.grid.length)
+            info: dict[str, Any] = {}
+            notes_out.append(f"Flash's song was reused from {opts.flash_wav}, not rendered again.")
+        else:
+            progress(0.0, "Flash song: rendering the score and lyrics")
+            mix, mix_tid, mix_take, info = self._flash_render(
+                project, ctx, abc=ctx.abc, caption=caption, lyrics=ctx.score.lyrics, parts=flash_parts, seed=opts.base_seed,
+                track="full mix (Flash)", role="mix", progress=_sub(progress, 0, 0.35),
+            )
+            project.update_track(mix_tid, mute=1)
         au.write_wav(mdir / "00-flash-full-mix.wav", mix, sr)
         if info.get("followed_score"):
             (mdir / "flash-followed-score.abc").write_text(info["followed_score"], encoding="utf-8")
@@ -319,7 +352,6 @@ class M1cRunner(M1bRunner):
         stems: dict[str, Any] = {}
         clean_audio: list[np.ndarray] = []
         raw_audio: list[np.ndarray] = []
-        notes_out: list[str] = []
         builder_stems = [s for s in ctx.plan.stems if s.track not in ("vocals", "backing_vocals")]
         vstem = next((s for s in ctx.plan.stems if s.track == "vocals"), None)
 
@@ -347,16 +379,23 @@ class M1cRunner(M1bRunner):
                 stems["vocals (separated)"] = {**self._vocal_metrics(sep_vocal, ctx, vstem), "clean": crep, "clean_metrics": self._vocal_metrics(v_clean, ctx, vstem)}
                 self._save_take(project, vstem.name, "vocals", v_clean, method="m1c_separate", model_id=vsep.model_id, task="separate", settings={"separator": vsep.name, "clean": crep}, label="separated, clean")
                 vocal_clean = v_clean
+            ext = None
             if sep_vocal is None or opts.compare_extract:
                 progress(0.45, "Flash song: ACE-Step extract of the vocal (comparison)")
                 req = GenRequest("extract", f"{vstem.prompt}. {ctx.plan.caption}"[:512], ctx.grid, track="vocals", src_audio=mix)
-                res = StemBuilder(project, self.model, self.registry)._run(req, _noop)
-                e_clean, crep = self._clean(res.audio, ctx, vstem, vocal=True)
-                au.write_wav(mdir / "12-vocals-extract.wav", res.audio, sr)
+                try:
+                    ext = StemBuilder(project, self.model, self.registry)._run(req, _noop)
+                except ACESTEP_ERRORS as e:
+                    if sep_vocal is None:
+                        raise
+                    notes_out.append(f"ACE-Step's extract of the vocal failed, so there is no comparison: {e}")
+            if ext is not None:
+                e_clean, crep = self._clean(ext.audio, ctx, vstem, vocal=True)
+                au.write_wav(mdir / "12-vocals-extract.wav", ext.audio, sr)
                 au.write_wav(mdir / "13-vocals-extract-clean.wav", e_clean, sr)
-                stems["vocals (ACE-Step extract)"] = {**self._vocal_metrics(res.audio, ctx, vstem), "clean": crep, "clean_metrics": self._vocal_metrics(e_clean, ctx, vstem)}
+                stems["vocals (ACE-Step extract)"] = {**self._vocal_metrics(ext.audio, ctx, vstem), "clean": crep, "clean_metrics": self._vocal_metrics(e_clean, ctx, vstem)}
                 if vocal_clean is None:
-                    self._save_take(project, vstem.name, "vocals", e_clean, method="m1c_extract", model_id=res.model_id, task="extract", settings={"clean": crep}, label="extracted, clean")
+                    self._save_take(project, vstem.name, "vocals", e_clean, method="m1c_extract", model_id=ext.model_id, task="extract", settings={"clean": crep}, label="extracted, clean")
                     vocal_clean = e_clean
 
         # The instruments: cut from the instrumental by HTDemucs, else extracted by ACE-Step.
@@ -365,19 +404,27 @@ class M1cRunner(M1bRunner):
         if ssep is not None:
             progress(0.55, "Flash song: cutting the instrumental into stems")
             try:
-                self.registry.check(ssep.model_id, opts.mode, "separate")
+                entry = self.registry.check(ssep.model_id, opts.mode, "separate")
                 cut = ssep.separate(inst, sr)
+                if entry.tier == "non_commercial":
+                    notes_out.append(f"The instruments were cut by {ssep.name}, which is non-commercial ({entry.licence.split(' (')[0]}): these stems are not for music you sell.")
             except (SeparatorError, LicenceError) as e:
                 notes_out.append(f"The stem separator wasn't used, so ACE-Step extracts every instrument: {e}")
         n = len(builder_stems)
         for i, st in enumerate(builder_stems, 1):
             progress(0.55 + 0.45 * (i - 1) / max(1, n), f"Flash song: {st.name}")
-            k = stem_for_track(cut, st.track) if cut else None
-            if k is not None:
-                x, how, model_id = cut[k], f"{ssep.name} ({k})", ssep.model_id
+            keys = stems_for_track(cut, st.track) if cut else []
+            k = "+".join(keys) if keys else None
+            if keys:
+                x = au.mix([cut[key] for key in keys], ctx.grid.length) if len(keys) > 1 else cut[keys[0]]
+                how, model_id = f"{ssep.name} ({k})", ssep.model_id
             else:
                 req = GenRequest("extract", f"{st.prompt}. {ctx.plan.caption}"[:512], ctx.grid, track=st.track, src_audio=inst)
-                res = StemBuilder(project, self.model, self.registry)._run(req, _noop)
+                try:
+                    res = StemBuilder(project, self.model, self.registry)._run(req, _noop)
+                except ACESTEP_ERRORS as e:
+                    notes_out.append(f"ACE-Step's extract failed at {st.name}, so the instruments from there on are missing: {e}")
+                    break
                 x, how, model_id = res.audio, "ACE-Step extract", res.model_id
             y, crep = self._clean(x, ctx, st)
             au.write_wav(mdir / f"{20 + i:02d}-{_slug(st.name)}.wav", x, sr)
@@ -477,6 +524,7 @@ def render_markdown(r: dict[str, Any]) -> str:
         "Files: `score/song.mid` (the MIDI master: every part, the lyrics and the sections), `score/song.abc` "
         "(what Flash read), `score/lyrics.txt` (the lyrics Flash read), `score/part-*.abc`, `guides/*.wav`.",
         "",
+        *([f"**Problems:** {x}" for x in r.get("problems") or []] + ([""] if r.get("problems") else [])),
         "## Methods",
         "",
         "| Method | Time (s) | Stems in key | Follows its part (margin) | Drums on the hits (F1) | Timing before → after (median ms) | Leak in gaps before → after (dB) | Mix key rank (est.) |",

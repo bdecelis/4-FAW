@@ -36,6 +36,21 @@ class FlashError(RuntimeError):
     pass
 
 
+def unreachable_message(settings: Settings, err: Exception | str) -> str:
+    """Why Flash can't be used, and the ways to fix it."""
+    msg = f"Can't reach the ACE Music Flash service at {settings.flash_url} ({err})."
+    if settings.flash_engine.strip().lower() == "auto":
+        msg += (
+            f" The built-in Flash engine isn't set up in {settings.flash_home} either, so there was nothing else to use."
+            " To run Flash without the ACE Music app: `faw flash setup`, then `faw flash download --accept-licence`,"
+            " then `faw flash check`. If you already set it up from another folder, set FAW_FLASH_HOME to that flash folder."
+            " Or start the ACE Music app or service."
+        )
+    else:
+        msg += " Start the ACE Music app or service, or set FAW_FLASH_ENGINE=auto to use the built-in engine (see docs/flash-engine.md)."
+    return msg
+
+
 class FlashModel:
     MODEL_ID = MODEL_ID
     ENGINE = "service"
@@ -49,12 +64,7 @@ class FlashModel:
         try:
             info = self.client.get("/api/info").json()
         except Exception as e:  # noqa: BLE001
-            return {
-                "ok": False,
-                "engine": self.ENGINE,
-                "detail": f"Cannot reach ACE Music Flash at {self.s.flash_url}: {e}. "
-                "Start the ACE Music app or service, or set up the built-in engine with `faw flash setup`.",
-            }
+            return {"ok": False, "engine": self.ENGINE, "detail": unreachable_message(self.s, e)}
         # readiness is warming, ready, failed or cold; warming finishes on its own.
         return {"ok": info.get("readiness") != "failed", "engine": self.ENGINE, "readiness": info.get("readiness"), "info": info}
 
@@ -83,7 +93,10 @@ class FlashModel:
             body["seed"] = int(seed)
         if progress:
             progress(0.02, "Flash: submitting")
-        r = self.client.post("/api/sessions", json=body)
+        try:
+            r = self.client.post("/api/sessions", json=body)
+        except httpx.ConnectError as e:
+            raise FlashError(unreachable_message(self.s, e)) from e
         r.raise_for_status()
         sid = r.json().get("id")
         if not sid:
@@ -176,13 +189,17 @@ def get_flash_model(settings: Settings) -> Any:
     """
     if settings.backend != "real":
         return MockFlash()
-    from .flash_local import LocalFlash, builtin_ready
+    from .flash_local import LocalFlash, find_builtin
 
     engine = settings.flash_engine.strip().lower()
     if engine not in ("auto", "builtin", "service"):
         raise ValueError(f"FAW_FLASH_ENGINE must be auto, builtin or service, not {settings.flash_engine!r}")
-    if engine == "builtin" or (engine == "auto" and builtin_ready(settings)):
-        return LocalFlash(settings)
+    if engine == "builtin":
+        return LocalFlash(find_builtin(settings) or settings)
+    if engine == "auto":
+        found = find_builtin(settings)
+        if found is not None:
+            return LocalFlash(found)
     return FlashModel(settings)
 
 

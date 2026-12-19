@@ -95,6 +95,15 @@ class M1bRunner:
         self.soundfont = soundfont
 
     # -- the whole run ---------------------------------------------------------------
+    def acestep_uses(self, opts: M1bOptions) -> list[str]:
+        """What this run needs ACE-Step for (empty: it can run without ACE-Step)."""
+        names = {
+            "flash_song": "extracting the stems from Flash's song",
+            "control": "the control method",
+            "guide_cover": "restyling the guide stems (the guide_cover method)",
+        }
+        return [v for k, v in names.items() if k in opts.methods]
+
     def run(self, opts: M1bOptions, progress: Progress = _noop) -> dict[str, Any]:
         for m in opts.methods:
             if m not in METHODS:

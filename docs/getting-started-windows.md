@@ -1,0 +1,134 @@
+# Getting started on Windows: every manual step
+
+This page lists everything you do by hand to run the 4-FAW tests with the real models, in order. Most of it happens once. After that, a run takes a double-click and one command.
+
+All commands are for Windows PowerShell, run from the folder you cloned 4-FAW into (the one with `README.md` in it) unless a step says otherwise.
+
+## Once: set up
+
+### 1. 4-FAW itself
+
+Follow "4. This app" in the [README](../README.md): make `backend\.venv` and install the app into it. Then activate it whenever you open a new terminal:
+
+```powershell
+backend\.venv\Scripts\Activate.ps1
+```
+
+### 2. Your settings file
+
+Settings live in `faw.env` next to `README.md`, so you set them once instead of typing `$env:...` lines every time. `faw settings set` writes them for you:
+
+```powershell
+faw settings set BACKEND real
+faw settings set ACESTEP_DIR "E:\AI\ACE-Step-1.5"
+faw settings                      # shows the file it read and every setting in use
+```
+
+`faw.env.example` lists the settings you are most likely to want. Environment variables still win over the file, so an old `$env:FAW_...` line in your PowerShell profile overrides it.
+
+### 3. ACE-Step 1.5
+
+Follow "2. ACE-Step 1.5" in the [README](../README.md): install [uv](https://docs.astral.sh/uv/), clone ACE-Step 1.5 and run `uv sync` in its folder. Then tell 4-FAW where it is (step 2 above, `ACESTEP_DIR`). You don't need to start it yourself any more: `faw start` does that.
+
+The first start downloads ACE-Step's models, which takes a while.
+
+### 4. ACE Music Flash (built in, no app)
+
+```powershell
+faw flash setup
+faw flash download --accept-licence     # read the licence it shows first
+faw flash check
+```
+
+`faw flash setup` now also installs the speed-ups (below). If you set Flash up before they existed, add them to the environment you have:
+
+```powershell
+faw flash speedup
+faw flash check
+```
+
+`faw flash check` shows `"lm_backend"`, the language-model runtime the next render will use. See "Flash speed" below.
+
+### 5. The vocal separator (audio.cpp, optional but recommended)
+
+Follow "Set up the vocal separator" in [milestone-1c.md](milestone-1c.md), then save the two paths:
+
+```powershell
+faw settings set AUDIOCPP_CLI "E:\AI\audiocpp\audiocpp_cli.exe"
+faw settings set VOCAL_SEPARATOR_MODEL "E:\AI\audiocpp\models\mel-band-roformer-q8_0.gguf"
+faw check --separator
+```
+
+### 6. DeFormer (optional, experimental, non-commercial)
+
+DeFormer splits a song into 12 stems. Its code and checkpoints are under CC BY-NC 4.0, so 4-FAW only uses it in experimental projects, and music made with its stems is not for sale. See "DeFormer" in [milestone-1c.md](milestone-1c.md).
+
+1. Make a Hugging Face account if you don't have one, open [huggingface.co/facebook/DeFormer](https://huggingface.co/facebook/DeFormer), and accept its access form. The checkpoints are gated, so the download fails until you have.
+2. Make a Hugging Face access token (your profile, Settings, Access Tokens; "Read" is enough).
+3. Set up DeFormer's own environment (about 3 GB, mostly PyTorch):
+
+   ```powershell
+   faw deformer setup
+   ```
+
+4. Sign in to Hugging Face from that environment once, pasting the token when asked:
+
+   ```powershell
+   data\deformer\venv\Scripts\hf.exe auth login
+   ```
+
+5. Download the checkpoint and check it:
+
+   ```powershell
+   faw deformer download --accept-licence    # read the licence note it shows first
+   faw deformer check
+   ```
+
+### 7. Ollama (optional)
+
+The planner asks a local language model for the song's score. Without Ollama it uses its rule-based score, which Milestone 1c is built around anyway. If you want it, install Ollama from ollama.com and run `ollama pull gpt-oss:20b`. `faw start` starts it when it isn't running.
+
+## Each time: run a test
+
+**One click:** double-click `Start-4FAW.cmd` in the 4-FAW folder. It activates the environment, runs `faw start` (which starts ACE-Step in a window of its own, and Ollama if installed, then waits until they answer), and leaves you at a prompt. Type the test there:
+
+```
+faw m1c
+```
+
+**One line**, from an activated terminal: `faw run` starts what's needed and then runs the command.
+
+```powershell
+faw run m1c --lyrics-file my-lyrics.txt --key "E minor" --bpm 96
+faw run m1c --mode experimental --stem-separator deformer
+```
+
+Other commands:
+
+- `faw status` shows what is running.
+- `faw stop` stops what `faw start` started. Closing ACE-Step's window stops it too.
+- `faw m1c --reuse data\experiments\m1c-<date>-<time>` runs again from an earlier run's song and Flash render, without the Flash wait.
+
+## Flash speed
+
+Flash's language model can run on three runtimes. With `FAW_FLASH_LM_BACKEND=auto` (the default), 4-FAW picks the fastest one installed in the Flash environment:
+
+| Runtime | Needs | Speed (Flash's own figures) |
+|---|---|---|
+| `vllm` | vLLM (`faw flash speedup --vllm`) | Fastest; what the ACE Music app uses |
+| `nanovllm` | Triton and compressed-tensors (`faw flash speedup`) | About 5 times faster than `transformers` at 4 bits, measured on an AMD card |
+| `transformers` | Nothing extra | The slow baseline your 13-minute render used |
+
+The flash-linear-attention kernel, also from `faw flash speedup`, makes each DiT step about a third faster (Flash's figure on an RTX 3080).
+
+These are Flash's measurements, not 4-FAW's. If a faster runtime fails on your card, the render is tried again on `transformers` and the report says so, so a failed speed-up costs one failed start, not the run. To pin a runtime, set `FAW_FLASH_LM_BACKEND` to `transformers`, `nanovllm` or `vllm`; a pinned runtime is not retried. `FAW_FLASH_BITS` (4, 8 or 16) sets the language model's precision for `nanovllm` and `vllm`.
+
+`--vllm` installs a community build of vLLM for Windows, the one Flash's own project installs. It is a third-party binary, so it is opt-in.
+
+## If something goes wrong
+
+- **`faw start` says ACE-Step is missing:** set `ACESTEP_DIR` (step 2). If it says `uv` isn't on the PATH, install uv or set `FAW_ACESTEP_START` to the command you use.
+- **ACE-Step doesn't answer within 15 minutes:** look at its window. The first start downloads models; run `faw start` again once it finishes.
+- **A test stops before it starts:** it checked Flash and ACE-Step first and says which one isn't reachable and how to start it.
+- **Triton or the kernel fails to install:** `faw flash speedup` skips that step and Flash keeps working on the slower runtime.
+- **DeFormer download refused:** accept the form on its Hugging Face page and run the `hf.exe auth login` step again.

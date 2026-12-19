@@ -27,12 +27,15 @@ A download that stops part way continues where it stopped when you run the comma
 
 ## Use it
 
-Once `faw flash check` reports `"ok": true`, Milestone 1b uses the built-in engine on its own (`FAW_FLASH_ENGINE=auto`). Nothing else changes:
+Once `faw flash check` reports `"ok": true`, Milestones 1b and 1c use the built-in engine on their own (`FAW_FLASH_ENGINE=auto`). Nothing else changes:
 
 ```powershell
 $env:FAW_BACKEND="real"
 faw m1b --bars 32
+faw m1c
 ```
+
+`data/flash` is relative to the folder you run `faw` from. If the engine isn't there, 4-FAW also looks in `backend/data/flash` and in the repository's `data/flash`, so an engine set up from `backend` is found when you run from the repository root, and the other way round. Anywhere else, set `FAW_FLASH_HOME` to the `flash` folder. If neither the built-in engine nor the ACE Music service can be found, `faw m1b` and `faw m1c` stop before they start and say so.
 
 `--release-flash` isn't needed with the built-in engine, because Flash already leaves the GPU after each render.
 
@@ -44,15 +47,16 @@ faw m1b --bars 32
 | `FAW_FLASH_HOME` | `data/flash` | Where the Flash environment, models and temporary sessions go |
 | `FAW_FLASH_PYTHON` | `FAW_FLASH_HOME/venv` | Use a Flash environment you made yourself |
 | `FAW_FLASH_MODELS` | `FAW_FLASH_HOME/models` | Use model folders you already have, for example the desktop app's |
-| `FAW_FLASH_LM_BACKEND` | `transformers` | The language-model runtime. `vllm` is faster on Linux if you install vLLM into the Flash environment |
+| `FAW_FLASH_LM_BACKEND` | `auto` | The language-model runtime: `auto` picks the fastest installed (`vllm`, else `nanovllm` with Triton, else `transformers`) and retries on `transformers` if it fails. See [getting-started-windows.md](getting-started-windows.md#flash-speed) |
+| `FAW_FLASH_BITS` | empty | Language-model precision for `nanovllm` and `vllm`: 4, 8 or 16 (empty: Flash's default, 4) |
 | `FAW_FLASH_STAGED` | `1` | `0` keeps the language model and the DiT on the GPU together (faster, needs more memory) |
-| `FAW_FLASH_TIMEOUT_S` | `900` | Longest wait for one render; the run is stopped after that |
+| `FAW_FLASH_TIMEOUT_S` | `2400` | Longest wait for one render; the run is stopped after that |
 
 If you already have the desktop app, you can point `FAW_FLASH_MODELS` at its models folder and skip the download. That folder needs the BF16 `lm/` folder as well as `dit/` and `decoder/`, because the Transformers runtime doesn't read the INT8 one.
 
 ## What to expect
 
-- **Speed:** slower than the desktop app. The Transformers runtime decodes one token at a time, without vLLM or the draft model. On Windows the faster DiT kernel (flash-linear-attention) isn't installed, so the DiT uses Transformers' slower PyTorch version. Each render also loads the models from disk again.
+- **Speed:** with only the basics installed, the language model runs on plain Transformers, the slowest runtime, and one render of a full song took 801 seconds on a 16 GB RTX 4080. `faw flash speedup` (included in a new `faw flash setup`) adds Triton, the flash-linear-attention kernel and compressed-tensors, so the faster `nanovllm` runtime and the faster DiT kernel can be used. Flash's own figures put `nanovllm` at about 5 times the speed of Transformers; that hasn't been measured on 4-FAW's side. If the faster runtime fails, the render is retried on Transformers. Each render also loads the models from disk again.
 - **Memory:** the language model runs in BF16, about 4 GB of weights for 2B parameters, and staging keeps it off the card while the DiT runs. This hasn't been measured on a 16 GB card yet. If ACE-Step's server already fills the GPU, start it after the Flash methods have finished.
 - **Not checked yet:** the engine has been checked against the real `acemusic` 0.2.2 code up to the point where its workers start. Rendering with the real models hasn't been tried, because the build machine has no GPU and can't reach Hugging Face.
 

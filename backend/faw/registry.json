@@ -211,6 +211,21 @@
       "checksum": null,
       "adapter": "audiocpp",
       "notes": "Splits the vocal out of a mixed song. Milestone 1c uses it for the vocal stem. Licence read from audio.cpp's table (docs/model_licenses.md, checked 18 Dec 2026), not from the model card itself: confirm before any shared or paid use."
+    },
+    {
+      "id": "deformer",
+      "name": "DeFormer (12-stem separation)",
+      "kind": "separation",
+      "tasks": ["separate"],
+      "licence": "CC BY-NC 4.0 (code and checkpoints, per the DeFormer repository and its Hugging Face page)",
+      "tier": "non_commercial",
+      "conditions": ["Experimental projects only", "Music made with its stems is not for sale"],
+      "training_data": "MoisesDB and an internal set, per the DeFormer paper (arXiv 2612.27220)",
+      "hardware": "PyTorch on a CUDA GPU (CPU works, slowly)",
+      "source": "https://github.com/facebookresearch/DeFormer",
+      "checksum": null,
+      "adapter": "deformer",
+      "notes": "Optional stem separator for Milestone 1c (FAW_STEM_SEPARATOR_FAMILY=deformer). Licence checked 19 Dec 2026."
     }
   ]
 }

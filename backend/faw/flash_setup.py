@@ -7,8 +7,11 @@ own (FAW_FLASH_HOME/venv, by default data/flash/venv). Setup installs, in order:
 1. PyTorch: on Windows the CUDA 13 build from the PyTorch index (the build the
    official Flash project uses), on Linux the CUDA build from PyPI.
 2. The official `acemusic` package (Apache 2.0) at a pinned release, from GitHub.
-3. On Linux, the optional flash-linear-attention kernel (a faster DiT). Without it
-   Transformers uses its slower PyTorch implementation.
+3. The optional speed-ups (also `faw flash speedup` for an environment made before
+   them): Triton (triton-windows on Windows), the flash-linear-attention kernel for a
+   faster DiT, and compressed-tensors, which together let the language model run on
+   Flash's faster nanovllm runtime. Each is optional: if one fails to install, Flash
+   still runs, more slowly.
 
 Download fetches only the folders the built-in engine reads (lm/, dit/, decoder/,
 about 13 GB) from the official Hugging Face repository, into FAW_FLASH_HOME/models.
@@ -31,6 +34,15 @@ HF_REPO = "ACE-Music/ACE-Music-V1-Flash"
 LICENCE_URL = "https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE"
 WINDOWS_TORCH = ("torch==2.14.0", "https://download.pytorch.org/whl/cu130")
 CPU_TORCH_INDEX = "https://download.pytorch.org/whl/cpu"
+# The speed-ups, pinned as the official Flash project pins them for PyTorch 2.14
+# (pyproject.toml of acemusic v0.2.2): Triton for Windows, the DiT kernel, and the
+# package nanovllm reads a packed 4-bit language model with.
+TRITON_WINDOWS = "triton-windows==3.8.0.post29"
+FLA = "flash-linear-attention>=0.6,<0.7"
+COMPRESSED_TENSORS = "compressed-tensors>=0.17"
+# vLLM: PyPI has no Windows wheel; the official Flash project installs this community
+# build for Python 3.13 and CUDA 13 (a third-party binary; optional).
+VLLM_WINDOWS = "https://github.com/aivrar/vllm-windows-build/releases/download/v0.33.0-win-cu130/vllm-0.33.0-cp313-cp313-win_amd64.whl"
 
 LICENCE_NOTE = f"""\
 ACE Music V1 Flash weights are under the ACE Music v1 Flash Community License:
@@ -108,9 +120,39 @@ def plan_setup(
     else:
         steps.append(Step("Install PyTorch", [*pip, "torch>=2.14"]))
     steps.append(Step(f"Install ACE Music Flash's code (acemusic {version}, Apache 2.0)", [*pip, f"acemusic @ {ACEMUSIC_URL.format(version=version)}"]))
-    if platform.startswith("linux") and not cpu:
-        steps.append(Step("Install the faster DiT kernel (optional)", [*pip, "flash-linear-attention>=0.6"], optional=True))
+    if not cpu:
+        steps += speedup_steps(settings, platform=platform)
     return steps
+
+
+def speedup_steps(settings: Settings, *, platform: str = sys.platform, vllm: bool = False) -> list[Step]:
+    """The optional installs that make Flash faster (`faw flash speedup`)."""
+    pip = [str(settings.flash_python_path()), "-m", "pip", "install", "--disable-pip-version-check"]
+    # Keep the PyTorch build that is already there: nothing here may replace it.
+    keep = [WINDOWS_TORCH[0]] if platform == "win32" else []
+    steps: list[Step] = []
+    if platform == "win32":
+        steps.append(Step("Install Triton for Windows (speed-up, optional)", [*pip, TRITON_WINDOWS, *keep], optional=True))
+    steps.append(Step("Install the faster DiT kernel, flash-linear-attention (speed-up, optional)", [*pip, FLA, *keep], optional=True))
+    steps.append(Step("Install compressed-tensors for the faster language model (speed-up, optional)", [*pip, COMPRESSED_TENSORS, *keep], optional=True))
+    if vllm:
+        if platform == "win32":
+            steps.append(Step("Install tornado, which vLLM needs on Windows (optional)", [*pip, "tornado>=6.1"], optional=True))
+            steps.append(Step("Install vLLM, a community build for Windows that Flash's own project uses (optional)", [*pip, VLLM_WINDOWS, *keep], optional=True))
+        else:
+            steps.append(Step("Install vLLM (optional)", [*pip, "vllm>=0.34"], optional=True))
+    return steps
+
+
+def speedup(settings: Settings, *, vllm: bool = False, dry_run: bool = False) -> int:
+    """`faw flash speedup`: add the speed-ups to an existing Flash environment."""
+    if not settings.flash_python_path().is_file() and not dry_run:
+        print("The Flash environment isn't set up yet. Run `faw flash setup` first; it includes the speed-ups.")
+        return 2
+    code = run_steps(speedup_steps(settings, vllm=vllm), dry_run=dry_run)
+    if code == 0 and not dry_run:
+        print("Done. `faw flash check` shows which language-model runtime the next render will use.")
+    return code
 
 
 def run_steps(steps: list[Step], dry_run: bool = False) -> int:

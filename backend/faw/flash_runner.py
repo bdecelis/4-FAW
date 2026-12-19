@@ -69,6 +69,9 @@ def check(models: Path) -> dict:
         out["torch"] = None
         out["torch_error"] = str(e)
     out["flash_linear_attention"] = importlib.util.find_spec("fla") is not None
+    out["triton"] = importlib.util.find_spec("triton") is not None
+    out["vllm"] = importlib.util.find_spec("vllm") is not None
+    out["compressed_tensors"] = importlib.util.find_spec("compressed_tensors") is not None
     out["missing_models"] = [f for f in MODEL_FOLDERS if not (models / f / "config.json").is_file()]
     out["ok"] = bool(out["acemusic"] and out["torch"] and not out["missing_models"])
     return out

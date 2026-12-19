@@ -30,6 +30,34 @@ def _print_progress(frac: float, msg: str = "") -> None:
     print(f"[{frac * 100:5.1f}%] {msg}", flush=True)
 
 
+def _flash_problem(flash, methods) -> str | None:
+    """Why the Flash service can't be used for these methods, or None.
+
+    Only the service is checked up front (a quick request); the built-in engine reports
+    its own problems when it starts.
+    """
+    if getattr(flash, "ENGINE", "") != "service" or not any(m.startswith("flash") for m in methods):
+        return None
+    res = flash.check()
+    return None if res.get("ok") else str(res.get("detail") or "ACE Music Flash isn't ready.")
+
+
+def _run_experiment(runner, opts) -> int:
+    from .models.flash_api import FlashError
+
+    problem = _flash_problem(runner.flash, opts.methods)
+    if problem:
+        print(problem)
+        return 1
+    try:
+        report = runner.run(opts, _print_progress)
+    except FlashError as e:
+        print(f"\n{e}")
+        return 1
+    print(f"\nReport: {report['output_folder']}/report.md")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="faw", description="Future Audio Workstation backend")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -227,9 +255,7 @@ def main(argv: list[str] | None = None) -> int:
             mode=args.mode,
             release_flash=args.release_flash,
         )
-        report = runner.run(opts, _print_progress)
-        print(f"\nReport: {report['output_folder']}/report.md")
-        return 0
+        return _run_experiment(runner, opts)
 
     if args.cmd == "m1c":
         from pathlib import Path
@@ -271,9 +297,7 @@ def main(argv: list[str] | None = None) -> int:
             mode=args.mode,
             release_flash=args.release_flash,
         )
-        report = runner.run(opts, _print_progress)
-        print(f"\nReport: {report['output_folder']}/report.md")
-        return 0
+        return _run_experiment(runner, opts)
 
     if args.cmd == "separate":
         from pathlib import Path

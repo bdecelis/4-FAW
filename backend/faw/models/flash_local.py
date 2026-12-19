@@ -23,6 +23,7 @@ import tempfile
 import threading
 import time
 from collections import deque
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,30 @@ def builtin_ready(settings: Settings) -> bool:
     """True once the Flash environment and the three model folders are in place."""
     models = settings.flash_models_path()
     return settings.flash_python_path().is_file() and all((models / f / "config.json").is_file() for f in MODEL_FOLDERS)
+
+
+def find_builtin(settings: Settings, places: list[Path] | None = None) -> Settings | None:
+    """Settings for a built-in engine that is ready, or None.
+
+    The default Flash home is data/flash under the folder faw runs from, so an engine set
+    up from backend/ isn't found when faw runs from the repository root, or the other way
+    round. When no Flash folder was set explicitly, this also looks beside the app's code:
+    backend/data/flash and the repository's data/flash.
+    """
+    if builtin_ready(settings):
+        return settings
+    if os.environ.get("FAW_FLASH_HOME") or settings.flash_python or settings.flash_models:
+        return None
+    if places is None:
+        backend = Path(__file__).resolve().parents[2]
+        places = [backend / "data" / "flash", backend.parent / "data" / "flash"]
+    for home in places:
+        if home.resolve() == settings.flash_home.resolve():
+            continue
+        cand = replace(settings, flash_home=home.resolve())
+        if builtin_ready(cand):
+            return cand
+    return None
 
 
 class _Proc:

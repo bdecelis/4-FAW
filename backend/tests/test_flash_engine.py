@@ -16,7 +16,7 @@ from faw import flash_runner, flash_setup
 from faw.cli import main as cli_main
 from faw.config import Settings
 from faw.models.flash_api import FlashError, FlashModel, MockFlash, get_flash_model
-from faw.models.flash_local import LocalFlash, builtin_ready, run_runner
+from faw.models.flash_local import LocalFlash, builtin_ready, find_builtin, run_runner
 
 FAKE_RUNNER = r'''
 import argparse, json, sys, time
@@ -91,6 +91,59 @@ def test_engine_choice(tmp_path):
     assert isinstance(get_flash_model(_settings(tmp_path, flash_engine="builtin")), LocalFlash)
     with pytest.raises(ValueError):
         get_flash_model(_settings(tmp_path, flash_engine="comfy"))
+
+
+def _ready_home(home: Path) -> Path:
+    py = home / "venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    py.parent.mkdir(parents=True, exist_ok=True)
+    py.write_text("")
+    _models(home / "models")
+    return home
+
+
+def test_find_builtin_looks_beside_the_code(tmp_path, monkeypatch):
+    # The engine was set up from another folder than the one faw runs from.
+    monkeypatch.delenv("FAW_FLASH_HOME", raising=False)
+    s = Settings(data_dir=tmp_path / "here", backend="real", flash_home=tmp_path / "here" / "flash")
+    other = _ready_home(tmp_path / "backend" / "data" / "flash")
+    found = find_builtin(s, places=[tmp_path / "nowhere", other])
+    assert found is not None and found.flash_home == other.resolve()
+    assert builtin_ready(found)
+    # A ready engine at the default place wins, and nothing is found when none is ready.
+    assert find_builtin(s, places=[tmp_path / "nowhere"]) is None
+    _ready_home(s.flash_home)
+    assert find_builtin(s, places=[other]) is s
+    # An explicit FAW_FLASH_HOME is never second-guessed.
+    monkeypatch.setenv("FAW_FLASH_HOME", str(tmp_path / "set"))
+    assert find_builtin(Settings(data_dir=tmp_path, backend="real", flash_home=tmp_path / "set"), places=[other]) is None
+
+
+def test_service_refused_says_how_to_fix(tmp_path):
+    import httpx
+
+    from faw.project_store import Grid
+
+    def refuse(request):
+        raise httpx.ConnectError("[WinError 10061] No connection could be made", request=request)
+
+    s = Settings(data_dir=tmp_path, backend="real", flash_home=tmp_path / "flash", flash_url="http://127.0.0.1:23765")
+    m = FlashModel(s, client=httpx.Client(base_url=s.flash_url, transport=httpx.MockTransport(refuse)))
+    with pytest.raises(FlashError) as e:
+        m.render(abc="X:1", caption="c", lyrics="", grid=Grid(bpm=120, beats_per_bar=4, bars=1, sample_rate=48000, key="C major"))
+    msg = str(e.value)
+    assert "faw flash setup" in msg and "FAW_FLASH_HOME" in msg and str(s.flash_home) in msg
+    assert not m.check()["ok"] and "faw flash setup" in m.check()["detail"]
+
+
+def test_m1c_stops_early_when_flash_is_unreachable(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FAW_BACKEND", "real")
+    monkeypatch.setenv("FAW_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("FAW_FLASH_HOME", str(tmp_path / "flash"))
+    monkeypatch.setenv("FAW_FLASH_URL", "http://127.0.0.1:9")
+    assert cli_main(["m1c"]) == 1
+    out = capsys.readouterr().out
+    assert "faw flash setup" in out and "Traceback" not in out
+    assert not (tmp_path / "experiments").exists() or not any((tmp_path / "experiments").iterdir())
 
 
 def test_default_paths(tmp_path):

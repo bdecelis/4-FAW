@@ -27,12 +27,15 @@ A download that stops part way continues where it stopped when you run the comma
 
 ## Use it
 
-Once `faw flash check` reports `"ok": true`, Milestone 1b uses the built-in engine on its own (`FAW_FLASH_ENGINE=auto`). Nothing else changes:
+Once `faw flash check` reports `"ok": true`, Milestones 1b and 1c use the built-in engine on their own (`FAW_FLASH_ENGINE=auto`). Nothing else changes:
 
 ```powershell
 $env:FAW_BACKEND="real"
 faw m1b --bars 32
+faw m1c
 ```
+
+`data/flash` is relative to the folder you run `faw` from. If the engine isn't there, 4-FAW also looks in `backend/data/flash` and in the repository's `data/flash`, so an engine set up from `backend` is found when you run from the repository root, and the other way round. Anywhere else, set `FAW_FLASH_HOME` to the `flash` folder. If neither the built-in engine nor the ACE Music service can be found, `faw m1b` and `faw m1c` stop before they start and say so.
 
 `--release-flash` isn't needed with the built-in engine, because Flash already leaves the GPU after each render.
 

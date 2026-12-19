@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import replace
 
 from .config import get_settings
 
@@ -87,6 +88,30 @@ def _run_experiment(runner, opts) -> int:
     return 0
 
 
+def _settings_command(args) -> int:
+    from . import config, launcher
+
+    if args.action == "set":
+        if not args.key or args.value is None:
+            print("Usage: faw settings set KEY VALUE   (for example: faw settings set BACKEND real)")
+            return 2
+        path = launcher.set_setting(args.key, args.value)
+        print(f"Saved {args.key.upper().removeprefix('FAW_')}={args.value} in {path}")
+        return 0
+    print("Settings files read (later ones win; environment variables win over both):")
+    for f in config.settings_files():
+        print(f"  {f}{'' if f.is_file() else '  (not there)'}")
+    values = config.file_settings()
+    if values:
+        print("\nFrom the files:")
+        for k, v in sorted(values.items()):
+            print(f"  {k.removeprefix('FAW_')}={v}")
+    print("\nIn use now:")
+    for k, v in sorted(vars(get_settings()).items()):
+        print(f"  {k}: {'(set)' if 'key' in k and v else v}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="faw", description="Future Audio Workstation backend")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -143,12 +168,14 @@ def main(argv: list[str] | None = None) -> int:
     mc.add_argument("--no-lock", action="store_true", help="Don't move stems onto their parts' note starts")
     mc.add_argument("--no-gate", action="store_true", help="Don't mute stems where their parts are silent")
     mc.add_argument("--mode", default="commercial", choices=["commercial", "experimental"])
+    mc.add_argument("--stem-separator", choices=["htdemucs", "htdemucs_6stems", "deformer"], help="Which separator cuts the instruments (default: FAW_STEM_SEPARATOR_FAMILY); deformer needs --mode experimental")
     mc.add_argument("--release-flash", action="store_true", help="Stop the Flash service after its render, to free GPU memory")
 
     sp = sub.add_parser("separate", help="Split an audio file with the audio.cpp separator (vocals, or stems with --stems)")
     sp.add_argument("audio")
     sp.add_argument("--out", default="separated", help="Folder for the stems (default: ./separated)")
     sp.add_argument("--stems", action="store_true", help="Use the multi-stem separator (FAW_STEM_SEPARATOR_MODEL) instead")
+    sp.add_argument("--stem-separator", choices=["htdemucs", "htdemucs_6stems", "deformer"], help="With --stems: which separator (deformer is non-commercial)")
 
     fl = sub.add_parser("flash", help="Set up and check the built-in ACE Music Flash engine (no ACE Music app needed)")
     fsub = fl.add_subparsers(dest="flash_cmd", required=True)
@@ -163,6 +190,35 @@ def main(argv: list[str] | None = None) -> int:
     fd.add_argument("--revision", help="A Hugging Face revision to pin (default: main)")
     fd.add_argument("--dry-run", action="store_true")
     fsub.add_parser("check", help="Show which Flash engine 4-FAW will use and whether it is ready")
+    fsp = fsub.add_parser("speedup", help="Add the speed-ups (Triton and faster kernels) to an existing Flash environment")
+    fsp.add_argument("--vllm", action="store_true", help="Also install vLLM (on Windows, the community build Flash's own project uses)")
+    fsp.add_argument("--dry-run", action="store_true", help="Show the commands without running them")
+
+    dfp = sub.add_parser("deformer", help="Set up DeFormer, the experimental 12-stem separator (CC BY-NC 4.0, non-commercial)")
+    dsub = dfp.add_subparsers(dest="deformer_cmd", required=True)
+    ds = dsub.add_parser("setup", help="Make DeFormer's Python environment and install its code and PyTorch")
+    ds.add_argument("--python", help="A Python 3.12 or newer to build the environment with (default: uv, else the newest found)")
+    ds.add_argument("--torch-index-url", help="Install PyTorch from this index instead")
+    ds.add_argument("--cpu", action="store_true", help="Install the CPU build of PyTorch (works, slowly)")
+    ds.add_argument("--no-uv", action="store_true", help="Don't use uv even if it is installed")
+    ds.add_argument("--dry-run", action="store_true", help="Show the commands without running them")
+    dd = dsub.add_parser("download", help="Download a DeFormer checkpoint from Hugging Face (gated: accept its form first)")
+    dd.add_argument("--accept-licence", "--accept-license", action="store_true", dest="accept_licence", help="You have read and accept CC BY-NC 4.0 for DeFormer")
+    dd.add_argument("--checkpoint", default="deformer_m.pt", help="Which checkpoint (default: deformer_m.pt, the best in DeFormer's own tables)")
+    dd.add_argument("--dry-run", action="store_true")
+    dsub.add_parser("check", help="Show whether DeFormer is ready")
+
+    st = sub.add_parser("start", help="Start what a real run needs (ACE-Step, Ollama, the Flash service if used) and wait until it answers")
+    st.add_argument("--wait", type=float, default=900, help="Longest wait in seconds (default 900)")
+    st.add_argument("--dry-run", action="store_true", help="Show what would be started")
+    sub.add_parser("stop", help="Stop what `faw start` started")
+    sub.add_parser("status", help="Show whether ACE-Step, Ollama and Flash are running")
+    rn = sub.add_parser("run", help="`faw start`, then a faw command: e.g. faw run m1c --reuse <run folder>")
+    rn.add_argument("rest", nargs=argparse.REMAINDER, help="The faw command to run")
+    se = sub.add_parser("settings", help="Show the settings, or save one in faw.env: faw settings set ACESTEP_DIR C:\\ACE-Step-1.5")
+    se.add_argument("action", nargs="?", choices=["show", "set"], default="show")
+    se.add_argument("key", nargs="?")
+    se.add_argument("value", nargs="?")
 
     _utf8_console()
     args = parser.parse_args(argv)
@@ -210,14 +266,42 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.flash_cmd == "download":
             return flash_setup.download(settings, accept_licence=args.accept_licence, revision=args.revision, dry_run=args.dry_run)
+        if args.flash_cmd == "speedup":
+            from .models.flash_local import find_builtin
+
+            return flash_setup.speedup(find_builtin(settings) or settings, vllm=args.vllm, dry_run=args.dry_run)
         from .models.flash_api import get_flash_model
-        from .models.flash_local import LocalFlash
+        from .models.flash_local import LocalFlash, find_builtin
 
         # Check the built-in engine even in mock mode, since that is what this command is for.
         chosen = get_flash_model(settings)
-        out = {"backend": settings.backend, "engine_used": getattr(chosen, "ENGINE", "?"), "builtin": LocalFlash(settings).check()}
+        out = {"backend": settings.backend, "engine_used": getattr(chosen, "ENGINE", "?"), "builtin": LocalFlash(find_builtin(settings) or settings).check()}
         print(json.dumps(out, indent=2, default=str))
         return 0 if out["builtin"].get("ok") else 1
+
+    if args.cmd == "deformer":
+        from . import deformer
+
+        if args.deformer_cmd == "setup":
+            return deformer.setup(settings, python=args.python, torch_index=args.torch_index_url, cpu=args.cpu, no_uv=args.no_uv, dry_run=args.dry_run)
+        if args.deformer_cmd == "download":
+            return deformer.download(settings, accept_licence=args.accept_licence, checkpoint=args.checkpoint, dry_run=args.dry_run)
+        res = deformer.DeformerSeparator.from_settings(settings).check()
+        print(json.dumps(res, indent=2))
+        return 0 if res["ok"] else 1
+
+    if args.cmd in ("start", "stop", "status", "run", "settings"):
+        from . import launcher
+
+        if args.cmd == "start":
+            return launcher.start(settings, wait_s=args.wait, dry_run=args.dry_run)
+        if args.cmd == "stop":
+            return launcher.stop(settings)
+        if args.cmd == "status":
+            return launcher.status(settings)
+        if args.cmd == "run":
+            return launcher.run_after_start(settings, args.rest, main)
+        return _settings_command(args)
 
     if args.cmd == "plan":
         from .planner import Planner
@@ -300,6 +384,11 @@ def main(argv: list[str] | None = None) -> int:
         from .registry import Registry
         from .separate import get_separators
 
+        if args.stem_separator:
+            if args.stem_separator == "deformer" and args.mode != "experimental":
+                print("DeFormer is non-commercial (CC BY-NC 4.0), so it only runs in experimental projects: add --mode experimental. Music made with its stems is not for sale.")
+                return 2
+            settings = replace(settings, stem_separator_family=args.stem_separator)
         runner = M1cRunner(
             ProjectStore(settings.data_dir),
             get_music_model(settings),
@@ -345,6 +434,8 @@ def main(argv: list[str] | None = None) -> int:
         from . import audio as au
         from .separate import SeparatorError, get_separators
 
+        if args.stem_separator:
+            settings = replace(settings, stem_separator_family=args.stem_separator)
         sep = get_separators(settings)["stems" if args.stems else "vocals"]
         if sep is None:
             print("No separator is set up. Set FAW_AUDIOCPP_CLI and FAW_VOCAL_SEPARATOR_MODEL (or FAW_STEM_SEPARATOR_MODEL); see docs/milestone-1c.md.")

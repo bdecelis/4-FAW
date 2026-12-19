@@ -57,7 +57,7 @@ from .project_store import Grid, Project, ProjectStore
 from .registry import LicenceError, Registry
 from .render import render_parts
 from .score import check_score
-from .separate import MockSeparator, SeparatorError, stem_for_track, vocal_split
+from .separate import MockSeparator, SeparatorError, stems_for_track, vocal_split
 
 Progress = Callable[[float, str], None]
 
@@ -404,16 +404,20 @@ class M1cRunner(M1bRunner):
         if ssep is not None:
             progress(0.55, "Flash song: cutting the instrumental into stems")
             try:
-                self.registry.check(ssep.model_id, opts.mode, "separate")
+                entry = self.registry.check(ssep.model_id, opts.mode, "separate")
                 cut = ssep.separate(inst, sr)
+                if entry.tier == "non_commercial":
+                    notes_out.append(f"The instruments were cut by {ssep.name}, which is non-commercial ({entry.licence.split(' (')[0]}): these stems are not for music you sell.")
             except (SeparatorError, LicenceError) as e:
                 notes_out.append(f"The stem separator wasn't used, so ACE-Step extracts every instrument: {e}")
         n = len(builder_stems)
         for i, st in enumerate(builder_stems, 1):
             progress(0.55 + 0.45 * (i - 1) / max(1, n), f"Flash song: {st.name}")
-            k = stem_for_track(cut, st.track) if cut else None
-            if k is not None:
-                x, how, model_id = cut[k], f"{ssep.name} ({k})", ssep.model_id
+            keys = stems_for_track(cut, st.track) if cut else []
+            k = "+".join(keys) if keys else None
+            if keys:
+                x = au.mix([cut[key] for key in keys], ctx.grid.length) if len(keys) > 1 else cut[keys[0]]
+                how, model_id = f"{ssep.name} ({k})", ssep.model_id
             else:
                 req = GenRequest("extract", f"{st.prompt}. {ctx.plan.caption}"[:512], ctx.grid, track=st.track, src_audio=inst)
                 try:

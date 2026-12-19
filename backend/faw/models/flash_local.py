@@ -44,6 +44,30 @@ def builtin_ready(settings: Settings) -> bool:
     return settings.flash_python_path().is_file() and all((models / f / "config.json").is_file() for f in MODEL_FOLDERS)
 
 
+def _site_packages(python: Path) -> list[Path]:
+    """The site-packages folders of the environment a Python belongs to."""
+    root = python.parent.parent
+    return [root / "Lib" / "site-packages", *sorted(root.glob("lib/python3*/site-packages"))]
+
+
+def installed(settings: Settings, package: str) -> bool:
+    """Whether an import package is installed in the Flash environment (no Python started)."""
+    return any((sp / package / "__init__.py").is_file() for sp in _site_packages(settings.flash_python_path()))
+
+
+def lm_backend_for(settings: Settings) -> str:
+    """The language-model runtime to use: the setting, or with "auto" the fastest one that
+    the Flash environment has: vLLM, else nanovllm (needs Triton), else plain Transformers."""
+    want = settings.flash_lm_backend.strip().lower() or "auto"
+    if want != "auto":
+        return want
+    if installed(settings, "vllm"):
+        return "vllm"
+    if installed(settings, "triton") and installed(settings, "compressed_tensors"):
+        return "nanovllm"
+    return "transformers"
+
+
 def find_builtin(settings: Settings, places: list[Path] | None = None) -> Settings | None:
     """Settings for a built-in engine that is ready, or None.
 
@@ -192,8 +216,11 @@ class LocalFlash:
         self.runner = runner
         self.keep_sessions = keep_sessions
 
-    def _model_args(self) -> list[str]:
-        args = ["--models", str(self.s.flash_models_path()), "--backend", "pytorch", "--lm-backend", self.s.flash_lm_backend]
+    def _model_args(self, lm_backend: str | None = None) -> list[str]:
+        lm = lm_backend or lm_backend_for(self.s)
+        args = ["--models", str(self.s.flash_models_path()), "--backend", "pytorch", "--lm-backend", lm]
+        if self.s.flash_bits and lm != "transformers":
+            args += ["--bits", str(self.s.flash_bits)]
         if self.s.flash_staged:
             args.append("--staged")
         return args
@@ -207,6 +234,7 @@ class LocalFlash:
         except FlashError as e:
             return {"ok": False, "engine": self.ENGINE, "detail": str(e)}
         res["engine"] = self.ENGINE
+        res["lm_backend"] = lm_backend_for(self.s)
         if res.get("missing_models"):
             res["detail"] = f"Model folders missing: {', '.join(res['missing_models'])}. Run `faw flash download --accept-licence`."
         elif res.get("torch") and not res.get("cuda"):
@@ -240,15 +268,19 @@ class LocalFlash:
         with tempfile.TemporaryDirectory(dir=sessions, prefix="req-") as tmp:
             req = Path(tmp) / "request.json"
             req.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
+            lm = lm_backend_for(self.s)
+            fallback = ""
             if progress:
-                progress(0.02, "Flash: loading the models")
-            res = run_runner(
-                self.s.flash_python_path(),
-                ["--request", str(req), "--out", str(sessions), "--quiet", *self._model_args()],
-                timeout_s=self.s.flash_timeout_s,
-                progress=progress,
-                runner=self.runner,
-            )
+                progress(0.02, f"Flash: loading the models (language model on {lm})")
+            res = self._run(req, sessions, lm, progress)
+            # A faster runtime that fails (a missing kernel, a GPU it doesn't support) is
+            # retried once on plain Transformers, unless it was chosen explicitly.
+            if not res.get("ok") and lm != "transformers" and self.s.flash_lm_backend.strip().lower() in ("", "auto"):
+                fallback = f"{lm} failed ({res.get('error', res.get('status', 'failed'))}), so Transformers was used"
+                if progress:
+                    progress(0.03, f"Flash: {lm} failed, trying again with Transformers")
+                lm = "transformers"
+                res = self._run(req, sessions, lm, progress)
         if not res.get("ok"):
             where = f" Logs: {res['session']}/logs" if res.get("session") else ""
             raise FlashError(f"Flash render {res.get('status', 'failed')}: {res.get('error', '')}.{where}")
@@ -264,8 +296,23 @@ class LocalFlash:
             seed=int(used_seed) if used_seed is not None else -1,
             model_id=MODEL_ID,
             settings={k: v for k, v in body.items() if k not in ("lyrics", "score")} | {"engine": self.ENGINE},
-            info={"engine": self.ENGINE, "lm_backend": self.s.flash_lm_backend, "staged": self.s.flash_staged},
+            info={"engine": self.ENGINE, "lm_backend": lm, "lm_fallback": fallback, "staged": self.s.flash_staged},
         )
+
+    def _run(self, req: Path, sessions: Path, lm: str, progress: Progress | None) -> dict[str, Any]:
+        """One render; a failure comes back as {"ok": False, ...} except a timeout, which raises."""
+        try:
+            return run_runner(
+                self.s.flash_python_path(),
+                ["--request", str(req), "--out", str(sessions), "--quiet", *self._model_args(lm)],
+                timeout_s=self.s.flash_timeout_s,
+                progress=progress,
+                runner=self.runner,
+            )
+        except FlashError as e:
+            if "timed out" in str(e):
+                raise
+            return {"ok": False, "status": "failed", "error": str(e)}
 
     def release(self) -> None:
         """Nothing to do: the models leave the GPU when each render's process ends."""

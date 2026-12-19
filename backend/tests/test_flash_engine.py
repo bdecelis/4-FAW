@@ -215,14 +215,15 @@ def test_setup_plan_windows(tmp_path):
     assert cmds[0].startswith("py -3.13 -m venv")
     assert any("torch==2.14.0" in c and "whl/cu130" in c for c in cmds)
     assert any("acemusic @ https://github.com/ACE-Music/ACE-Music-V1-Flash/archive/refs/tags/v0.2.2.zip" in c for c in cmds)
-    assert not any("flash-linear-attention" in c for c in cmds)
+    # The speed-ups are optional steps after Flash's code (Triton for Windows first).
+    assert any("triton-windows==3.8.0.post29" in c for c in cmds) and any("flash-linear-attention" in c for c in cmds)
 
 
 def test_setup_plan_linux_uv_and_cpu(tmp_path):
     s = Settings(data_dir=tmp_path, flash_home=tmp_path / "flash")
     steps = flash_setup.plan_setup(s, base_python=None, use_uv=True, platform="linux")
     assert steps[0].cmd[:2] == ["uv", "venv"]
-    assert steps[-1].optional and "flash-linear-attention>=0.6" in steps[-1].cmd
+    assert any(st.optional and "flash-linear-attention>=0.6,<0.7" in st.cmd for st in steps)
     cpu = flash_setup.plan_setup(s, base_python=["python3.12"], use_uv=False, cpu=True, platform="linux")
     assert any(flash_setup.CPU_TORCH_INDEX in st.cmd for st in cpu)
     with pytest.raises(RuntimeError):

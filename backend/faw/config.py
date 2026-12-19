@@ -11,13 +11,66 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
+SETTINGS_FILE = "faw.env"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def settings_files() -> list[Path]:
+    """The settings files read, lowest priority first: the repository's faw.env, then one
+    in the current folder, or only FAW_SETTINGS_FILE when that is set."""
+    given = os.environ.get("FAW_SETTINGS_FILE")
+    if given:
+        return [Path(given)]
+    files = [REPO_ROOT / SETTINGS_FILE]
+    here = Path.cwd() / SETTINGS_FILE
+    if here.resolve() != files[0].resolve():
+        files.append(here)
+    return files
+
+
+def read_settings_file(path: Path) -> dict[str, str]:
+    """KEY=VALUE lines; blank lines and lines starting with # are skipped. Quotes around a
+    value are removed. Keys may be written with or without the FAW_ prefix."""
+    out: dict[str, str] = {}
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return out
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = (x.strip() for x in line.split("=", 1))
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        key = key.upper()
+        out[key if key.startswith("FAW_") else f"FAW_{key}"] = value
+    return out
+
+
+def file_settings() -> dict[str, str]:
+    merged: dict[str, str] = {}
+    for f in settings_files():
+        merged.update(read_settings_file(f))
+    return merged
+
+
 def _env(name: str, default: str) -> str:
-    return os.environ.get(f"FAW_{name}", default)
+    """A setting: the environment variable FAW_<name>, else faw.env, else the default."""
+    key = f"FAW_{name}"
+    if key in os.environ:
+        return os.environ[key]
+    return file_settings().get(key, default)
 
 
 def _flash_home() -> Path:
     home = _env("FLASH_HOME", "")
     return Path(home).resolve() if home else Path(_env("DATA_DIR", "./data")).resolve() / "flash"
+
+
+def _deformer_home() -> Path:
+    home = _env("DEFORMER_HOME", "")
+    return Path(home).resolve() if home else Path(_env("DATA_DIR", "./data")).resolve() / "deformer"
 
 
 @dataclass(frozen=True)
@@ -36,6 +89,11 @@ class Settings:
     acestep_base_model: str = field(default_factory=lambda: _env("ACESTEP_BASE_MODEL", "acestep-v15-base"))
     acestep_turbo_model: str = field(default_factory=lambda: _env("ACESTEP_TURBO_MODEL", "acestep-v15-turbo"))
     acestep_timeout_s: float = field(default_factory=lambda: float(_env("ACESTEP_TIMEOUT_S", "900")))
+    # For `faw start`: the folder ACE-Step 1.5 was cloned into, the command that starts its
+    # API server there, and the model it loads (ACESTEP_CONFIG_PATH).
+    acestep_dir: str = field(default_factory=lambda: _env("ACESTEP_DIR", ""))
+    acestep_start: str = field(default_factory=lambda: _env("ACESTEP_START", "uv run acestep-api"))
+    acestep_config: str = field(default_factory=lambda: _env("ACESTEP_CONFIG", "acestep-v15-base"))
 
     # Local language model for the arrangement planner.
     # provider "ollama" uses Ollama's native chat API (unloads the model after each call);
@@ -58,8 +116,12 @@ class Settings:
     flash_python: str = field(default_factory=lambda: _env("FLASH_PYTHON", ""))
     # The folder holding lm/, dit/ and decoder/; empty means flash_home/models.
     flash_models: str = field(default_factory=lambda: _env("FLASH_MODELS", ""))
-    # Language-model runtime: "transformers" runs anywhere PyTorch does (no vLLM needed).
-    flash_lm_backend: str = field(default_factory=lambda: _env("FLASH_LM_BACKEND", "transformers"))
+    # Language-model runtime. "auto" picks the fastest one installed in the Flash environment
+    # (vllm, else nanovllm when Triton is there, else transformers) and falls back to
+    # transformers if the faster one fails. "transformers" runs anywhere PyTorch does.
+    flash_lm_backend: str = field(default_factory=lambda: _env("FLASH_LM_BACKEND", "auto"))
+    # Language-model weight precision for nanovllm or vllm: 4, 8 or 16 (empty: Flash's default).
+    flash_bits: str = field(default_factory=lambda: _env("FLASH_BITS", ""))
     # Staged: the language model finishes and leaves the GPU before the DiT starts.
     flash_staged: bool = field(default_factory=lambda: _env("FLASH_STAGED", "1").lower() not in ("0", "false", "no"))
 
@@ -82,6 +144,13 @@ class Settings:
     stem_separator_model: str = field(default_factory=lambda: _env("STEM_SEPARATOR_MODEL", ""))
     stem_separator_family: str = field(default_factory=lambda: _env("STEM_SEPARATOR_FAMILY", "htdemucs"))
 
+    # DeFormer (experimental, CC BY-NC 4.0): a 12-stem separator in its own environment,
+    # made by `faw deformer setup`. Used as the stem separator when
+    # FAW_STEM_SEPARATOR_FAMILY=deformer (or `faw m1c --stem-separator deformer`).
+    deformer_home: Path = field(default_factory=lambda: _deformer_home())
+    deformer_checkpoint: str = field(default_factory=lambda: _env("DEFORMER_CHECKPOINT", ""))
+    deformer_device: str = field(default_factory=lambda: _env("DEFORMER_DEVICE", "cuda"))
+
     sample_rate: int = 48000
 
     def flash_python_path(self) -> Path:
@@ -92,6 +161,13 @@ class Settings:
 
     def flash_models_path(self) -> Path:
         return Path(self.flash_models).resolve() if self.flash_models else self.flash_home / "models"
+
+    def deformer_python_path(self) -> Path:
+        venv = self.deformer_home / "venv"
+        return venv / "Scripts" / "python.exe" if os.name == "nt" else venv / "bin" / "python"
+
+    def deformer_checkpoint_path(self) -> Path:
+        return Path(self.deformer_checkpoint) if self.deformer_checkpoint else self.deformer_home / "checkpoints" / "deformer_m.pt"
 
 
 def get_settings() -> Settings:

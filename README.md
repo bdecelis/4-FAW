@@ -62,6 +62,8 @@ In this test mode the "stems" are simple synthesised parts on the grid. They pro
 
 The reference machine is a PC with an NVIDIA GPU of 16 GB or more. Three programs run side by side: ACE-Step 1.5 (music), Ollama (language model) and this app.
 
+**[docs/getting-started-windows.md](docs/getting-started-windows.md) lists every manual step in order**, from install to a run. Once set up, double-click `Start-4FAW.cmd` (it starts ACE-Step and the rest, then gives you a prompt), or run `faw run m1c` from an activated terminal. Settings go in `faw.env` (`faw settings set KEY VALUE`), so you don't need `$env:` lines.
+
 ### 1. Install the basics
 
 - A current NVIDIA driver.
@@ -205,7 +207,7 @@ See [docs/milestone-1c.md](docs/milestone-1c.md) for what changed, the output fi
 
 ## Settings
 
-All settings are environment variables.
+Settings come from environment variables, then from `faw.env` next to this README (and one in the folder you run from). `faw settings` shows them; `faw settings set KEY VALUE` saves one.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -230,7 +232,16 @@ All settings are environment variables.
 | `FAW_VOCAL_SEPARATOR_MODEL` | empty | Mel-Band RoFormer model file or folder; empty means no vocal separator |
 | `FAW_VOCAL_SEPARATOR_FAMILY` | `mel_band_roformer` | audio.cpp family for a model folder |
 | `FAW_STEM_SEPARATOR_MODEL` | empty | HTDemucs model file or folder (optional, experimental projects only) |
-| `FAW_STEM_SEPARATOR_FAMILY` | `htdemucs` | `htdemucs` or `htdemucs_6stems` |
+| `FAW_STEM_SEPARATOR_FAMILY` | `htdemucs` | `htdemucs`, `htdemucs_6stems`, or `deformer` (experimental, non-commercial) |
+| `FAW_FLASH_LM_BACKEND` | `auto` | Flash's language-model runtime: the fastest installed, retried on `transformers` if it fails |
+| `FAW_FLASH_BITS` | empty | Language-model precision for the faster runtimes: 4, 8 or 16 |
+| `FAW_DEFORMER_HOME` | `data/deformer` | DeFormer's environment and checkpoints |
+| `FAW_DEFORMER_CHECKPOINT` | `FAW_DEFORMER_HOME/checkpoints/deformer_m.pt` | Which DeFormer checkpoint |
+| `FAW_DEFORMER_DEVICE` | `cuda` | `cuda` or `cpu` |
+| `FAW_ACESTEP_DIR` | empty | The ACE-Step 1.5 folder, so `faw start` can start its server |
+| `FAW_ACESTEP_START` | `uv run acestep-api` | The command `faw start` runs there |
+| `FAW_ACESTEP_CONFIG` | `acestep-v15-base` | The model ACE-Step loads (its `ACESTEP_CONFIG_PATH`) |
+| `FAW_SETTINGS_FILE` | `faw.env` | Read settings from this file instead of `faw.env` |
 
 ## Developing
 

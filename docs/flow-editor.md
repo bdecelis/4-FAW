@@ -1,0 +1,84 @@
+# The flow editor
+
+The flow editor shows the song pipeline as steps you can rewire, swap models in and tune, in the browser. It is built on [React Flow](https://reactflow.dev) (`@xyflow/react`, MIT licence).
+
+Open it with **Flow editor** at the top of the app. Flows belong to the open project, so make or open a project first.
+
+## Steps and wires
+
+Each step has inputs on its left and outputs on its right. A wire carries one kind of thing, and only matching ports connect:
+
+| Colour | Kind | What it is |
+|---|---|---|
+| purple | Lyrics | Lyric text with `[Verse]` / `[Chorus]` tags |
+| yellow | MIDI master | Every part, the melody with its lyrics and the sections, on one tempo grid |
+| blue | Mix | One piece of audio the length of the song: a full mix or an instrumental |
+| green | Stem | One stem, such as the vocal |
+| teal | Stems | A set of named stems, one per part |
+
+The steps:
+
+| Step | Takes | Gives | Models |
+|---|---|---|---|
+| Lyrics | | Lyrics | |
+| Write the song (MIDI master) | Lyrics (optional) | MIDI master | gpt-oss-20b, Devstral 24B or the rule-based planner |
+| Render guides | MIDI master | Stems | FluidSynth (the built-in synth if FluidSynth isn't set up) |
+| Flash song | MIDI master | Mix | ACE Music V1 Flash |
+| Separate the vocal | Mix, MIDI master (optional) | Stem (vocal), Mix (instrumental) | Mel-Band RoFormer, DeFormer, ACE-Step extract |
+| Carve out instruments | Mix, MIDI master | Stems | ACE-Step extract, HTDemucs, DeFormer |
+| ACE-Step cover per stem | Stems, MIDI master | Stems | ACE-Step 1.5 base or turbo |
+| Timing clean-up | MIDI master, Stems and/or a vocal | Stems, vocal | built-in |
+| Mix | Stems and/or a vocal | Mix | built-in |
+
+Each step's main settings are on the step itself: the model, the seed, the cover strength, Flash's speed setting, the timing lock and gate. Select a step to see all of its settings in the side panel, with the model's licence and the step's results.
+
+## Licence modes
+
+The model list comes from the model registry. Models that commercial projects can't use (DeFormer, which is non-commercial, and HTDemucs, whose licence is unclear) are greyed out until you switch the project to experimental with the menu at the top. A flow that uses one in a commercial project shows the problem and won't run. What a non-commercial model makes is not for music you sell, and the step's results say so.
+
+## Presets
+
+**Open…** offers Milestone 1c's two methods as starting flows, with the same defaults as `faw m1c`:
+
+- **Flash song, carved:** Flash sings and plays the whole song from the MIDI master; the vocal is separated and the instruments are carved out of the rest, then cleaned up on the MIDI grid.
+- **MIDI guides + cover:** every instrument part is played from the MIDI master and restyled by ACE-Step's cover task, then mixed with Flash's separated vocal.
+
+## Graph and list
+
+**Graph** is the node view: drag from an output to an input of the same colour, add steps from the left, select a step and press Backspace to remove it. **List** shows the same flow as steps in run order, with each step's model and main settings, for when you don't want to wire anything. A step you add in the list is wired to the latest step that has a matching output.
+
+## Saving
+
+**Save** writes the flow as a recipe file in the project: `data/projects/<project>/flows/<name>.json`. **Open…** lists the flows saved in the project. The file is plain JSON, so you can keep copies or edit it.
+
+## Running, and what reruns
+
+**Run** sends the flow to the backend, which works through it one step at a time on the GPU job queue. Each step keeps its result in `data/flow-cache/`, filed under a key made from the step's type, model, settings and the results feeding it. So:
+
+- A step whose settings and inputs haven't changed is reused, not run again. The badge on each step says **kept** or **will run** before you press Run.
+- After you change one step, only that step and the steps after it run again.
+- **Run again from here** in the side panel runs a step again even when its result is kept (for example, to try a new random take), and the steps after it.
+- A step that fails stops only the steps after it. Other branches still run, and the step shows why it failed.
+
+Moving steps around the screen never causes a rerun. Results are kept until you delete `data/flow-cache`; deleting it is safe and only means the next run starts from the beginning.
+
+Each step's results have play buttons (WAV) or a download link (the MIDI master). The files are in `data/flow-cache/<key>/`.
+
+## Without the browser
+
+```powershell
+faw flow presets                          # list the presets
+faw flow presets --out my-flows           # write them as recipe files to edit
+faw flow check m1c-flash-song             # what would run and what is kept
+faw flow run m1c-guide-cover              # run a preset
+faw flow run my-flows\m1c-flash-song.json --mode experimental
+faw flow run m1c-guide-cover --force cover  # run the cover step and everything after it again
+```
+
+`faw run flow run m1c-guide-cover` starts ACE-Step (and Ollama, if used) first, as for `faw m1c`.
+
+## Not in this version
+
+- The effects screen (a pedalboard row per track with bypass switches) is a later step.
+- Results land in the flow cache, not as tracks in the project's song view.
+- One flow runs at a time, on the same GPU queue as everything else.

@@ -1,4 +1,4 @@
-"""Command line: `faw serve`, `faw check`, `faw plan`, `faw m1`, `faw m1b`, `faw m1c`, `faw separate`, `faw flash`."""
+"""Command line: `faw serve`, `faw check`, `faw plan`, `faw m1`, `faw m1b`, `faw m1c`, `faw flow`, `faw separate`, `faw flash`."""
 
 from __future__ import annotations
 
@@ -112,6 +112,59 @@ def _settings_command(args) -> int:
     return 0
 
 
+def _flow_command(args, settings) -> int:
+    from pathlib import Path
+
+    from .flow import Flow, FlowError, preset, presets
+    from .flow_runner import FlowRunner
+    from .registry import Registry
+
+    if args.flow_cmd == "presets":
+        for p in presets():
+            print(f"{p['id']}: {p['name']}. {p['description']}")
+            if args.out:
+                out = Path(args.out)
+                out.mkdir(parents=True, exist_ok=True)
+                (out / f"{p['id']}.json").write_text(json.dumps(p["flow"], indent=2), encoding="utf-8")
+                print(f"  written to {out / (p['id'] + '.json')}")
+        return 0
+    src = Path(args.flow)
+    try:
+        flow = Flow.model_validate_json(src.read_text(encoding="utf-8")) if src.suffix == ".json" else preset(args.flow)
+    except (OSError, KeyError, ValueError) as e:
+        print(f"Can't read the flow {args.flow}: {e}")
+        return 2
+    runner = FlowRunner(settings, Registry.load())
+    if args.flow_cmd == "check":
+        res = runner.preview(flow, args.mode)
+        for p in res["problems"]:
+            print(f"Problem{' at ' + p['node'] if p['node'] else ''}: {p['message']}")
+        for nid in res["order"]:
+            print(f"  {nid}: {'kept, will be reused' if res['nodes'][nid]['cached'] else 'will run'}")
+        return 1 if res["problems"] else 0
+    try:
+        res = runner.run(flow, args.mode, _print_progress, force={x.strip() for x in args.force.split(",") if x.strip()})
+    except FlowError as e:
+        for p in e.problems:
+            print(f"Problem{' at ' + p.node if p.node else ''}: {p.message}")
+        return 1
+    print()
+    for nid in res["order"]:
+        r = res["nodes"][nid]
+        line = f"{nid} ({r['label']}): {r['status']}"
+        if r.get("error"):
+            line += f": {r['error']}"
+        print(line)
+        for note in r.get("notes") or []:
+            print(f"    {note}")
+        for port, files in (r.get("outputs") or {}).items():
+            if port.startswith("_"):
+                continue
+            for f in files:
+                print(f"    {port}: {runner.cache.root / f['url']}")
+    return 1 if res["failed"] else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="faw", description="Future Audio Workstation backend")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -170,6 +223,17 @@ def main(argv: list[str] | None = None) -> int:
     mc.add_argument("--mode", default="commercial", choices=["commercial", "experimental"])
     mc.add_argument("--stem-separator", choices=["htdemucs", "htdemucs_6stems", "deformer"], help="Which separator cuts the instruments (default: FAW_STEM_SEPARATOR_FAMILY); deformer needs --mode experimental")
     mc.add_argument("--release-flash", action="store_true", help="Stop the Flash service after its render, to free GPU memory")
+
+    fw = sub.add_parser("flow", help="Run or check a flow (a recipe from the flow editor, or a preset) without the browser")
+    fwsub = fw.add_subparsers(dest="flow_cmd", required=True)
+    fwp = fwsub.add_parser("presets", help="List the preset flows, or write them as recipe files with --out")
+    fwp.add_argument("--out", help="Folder to write the presets into, one JSON file each")
+    for name, text in (("check", "Check a flow and show which steps would run and which are kept"), ("run", "Run a flow; steps whose results are kept are reused")):
+        fx = fwsub.add_parser(name, help=text)
+        fx.add_argument("flow", help="A recipe file (.json) or a preset id (see `faw flow presets`)")
+        fx.add_argument("--mode", default="commercial", choices=["commercial", "experimental"])
+        if name == "run":
+            fx.add_argument("--force", default="", help="Step ids to run again even if kept, comma separated (the steps after them rerun too)")
 
     sp = sub.add_parser("separate", help="Split an audio file with the audio.cpp separator (vocals, or stems with --stems)")
     sp.add_argument("audio")
@@ -427,6 +491,9 @@ def main(argv: list[str] | None = None) -> int:
             release_flash=args.release_flash,
         )
         return _run_experiment(runner, opts)
+
+    if args.cmd == "flow":
+        return _flow_command(args, settings)
 
     if args.cmd == "separate":
         from pathlib import Path

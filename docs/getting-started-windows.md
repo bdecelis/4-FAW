@@ -109,6 +109,42 @@ Other commands:
 - `faw stop` stops what `faw start` started. Closing ACE-Step's window stops it too.
 - `faw m1c --reuse data\experiments\m1c-<date>-<time>` runs again from an earlier run's song and Flash render, without the Flash wait.
 
+## The flow editor
+
+The flow editor is a screen in the app where you rewire the pipeline, pick a model for each step and run it. See [flow-editor.md](flow-editor.md) for how it works.
+
+### Once, after pulling the flow editor
+
+The flow editor adds one package to the browser UI (React Flow), so install the UI's packages again and rebuild it, from an activated terminal in the 4-FAW folder:
+
+```powershell
+cd frontend
+npm install
+npm run build
+cd ..
+```
+
+`npm install` also lists any security notices npm has for the packages; they don't stop the build.
+
+### Each time
+
+1. Start what the real models need, then the app:
+
+   ```powershell
+   faw start
+   faw serve
+   ```
+
+   Or double-click `Start-4FAW.cmd` and type `faw serve` at its prompt.
+
+2. Open http://127.0.0.1:8000 in Chrome, open or make a project, and click **Flow editor** at the top.
+3. Pick a preset under **Open…**, change what you like, and press **Run**. The Jobs panel on the right shows progress; each step shows **running**, **done**, **kept** or **failed**.
+4. Press **Save** to keep the flow in the project.
+
+To run DeFormer or HTDemucs in a flow, switch the project to **Experimental** with the menu at the top of the flow editor first.
+
+If you'd rather not use the browser, `faw run flow run m1c-flash-song` runs a preset from the terminal (see [flow-editor.md](flow-editor.md), "Without the browser").
+
 ## Flash speed
 
 Flash's language model can run on three runtimes. With `FAW_FLASH_LM_BACKEND=auto` (the default), 4-FAW picks the fastest one installed in the Flash environment:
@@ -132,3 +168,5 @@ These are Flash's measurements, not 4-FAW's. If a faster runtime fails on your c
 - **A test stops before it starts:** it checked Flash and ACE-Step first and says which one isn't reachable and how to start it.
 - **Triton or the kernel fails to install:** `faw flash speedup` skips that step and Flash keeps working on the slower runtime.
 - **DeFormer download refused:** accept the form on its Hugging Face page and run the `hf.exe auth login` step again.
+- **The Flow editor button is missing, or the screen is blank:** the UI wasn't rebuilt after pulling. Run the "Once, after pulling the flow editor" steps above.
+- **A flow step fails at once:** its message says what isn't set up (for example the vocal separator's model path, or ACE-Step not running). Fix that and press Run again; the steps that worked are kept.

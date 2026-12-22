@@ -27,9 +27,12 @@ backend/                 Python package `faw`
   faw/models/            Model adapters: ACE-Step 1.5 (REST API) and the test synthesiser
   faw/analysis.py        Grid, tempo, bleed and level checks
   faw/experiments.py     Milestone 1 test runner and report
+  faw/flow.py            Flows: step catalogue, recipe files, checks, presets
+  faw/flow_runner.py     Runs a flow and keeps each step's result
   faw/cli.py             `faw serve | check | plan | m1`
   tests/                 pytest suite
 frontend/                React + TypeScript + Vite UI
+  src/components/flow/   The flow editor (React Flow)
 docs/milestone-1.md      How to run and judge the Milestone 1 tests
 ```
 
@@ -204,6 +207,10 @@ faw m1c --midi data/experiments/m1c-.../score/song.mid   # rerun from a MIDI mas
 ```
 
 See [docs/milestone-1c.md](docs/milestone-1c.md) for what changed, the output files and the decisions it is for.
+
+### 8. The flow editor
+
+**Flow editor** at the top of the app shows the pipeline as steps you can rewire, swap models in and tune, with Milestone 1c's two methods as presets. Flows are saved in the project, and a run keeps each step's result, so after a change only the changed step and the ones after it run again. `faw flow run <preset or recipe file>` does the same from the terminal. See [docs/flow-editor.md](docs/flow-editor.md).
 
 ## Settings
 

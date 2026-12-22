@@ -135,9 +135,22 @@ Listen first; the numbers only point your ears at problems.
 
 Fill in `listening-sheet.csv` with your picks and notes.
 
+## Render check (dettato, experimental)
+
+With `--render-check` (and `--mode experimental`), dettato transcribes the renders back to MIDI after the methods have run, and the report adds a "Render check" table: for every guide render, Flash's song and every cleaned stem, how many of the written notes it played with the right pitch and within 50 ms, the same allowing any octave, the drum hits, and the median timing offset. Setup is in [getting-started-windows.md](getting-started-windows.md#7-dettato-the-render-check-optional-experimental).
+
+How to read it:
+
+- **Start with the guide rows.** The guides play the MIDI master exactly, so whatever they lose is dettato's own error. A Flash or ACE-Step row is only worse than the score by the gap to its guide row.
+- **Pitched notes are pooled.** dettato names instruments roughly (its author reports a quarter of a jazz saxophone's notes landing in the piano track), so the check compares pitches and times and ignores which track a note landed in. A stem that picks up another instrument's notes shows as extra heard notes.
+- **Any octave** forgives octave mistakes, which transcribers often make on bass and distorted guitar.
+- **Performance MIDI:** dettato keeps the recording's timing instead of snapping to a beat, which is what makes the offset column meaningful.
+- **Limits:** pitched notes only on the 88 piano keys; drums only from audio recorded at 40 kHz or more (4-FAW's renders are 48 kHz). dettato's benchmark figures are its author's own.
+
 ## Licences
 
 - **Mel-Band RoFormer:** MIT, as listed in audio.cpp's model licence table (checked 18 Dec 2026), not read from the model's own card. Confirm it before any shared or paid use. audio.cpp itself is Apache 2.0.
 - **HTDemucs:** the code is MIT, but the registry keeps the weights as unclear, so commercial projects skip it and ACE-Step cuts every instrument instead.
+- **dettato:** code and weights Apache-2.0 (its repository and model cards, checked 22 Dec 2026), which allows commercial use. The model cards also list training data: the grouper used MUSDB18 and IRMAS and the drum model used MUSDB18-HQ, which carry non-commercial or research-only terms. 4-FAW uses dettato only to measure renders; its MIDI never goes into the audio, so it doesn't change what you can do with the music. As asked, the registry still keeps it to experimental projects, and the report marks the check as experimental. This is a reading of the licences, not legal advice.
 - **DeFormer:** CC BY-NC 4.0 for its code and checkpoints (its repository's README and its Hugging Face page, checked 19 Dec 2026). Non-commercial means not primarily intended for commercial advantage or money, and the licence says nothing separate about what the model makes, so treat music made with its stems as not for sale. Only experimental projects can use it. This is a reading of the licence, not legal advice.
 - **ACE Music V1 Flash:** unchanged from Milestone 1b. Its Community License asks for a separate written licence for an app whose main purpose is making music; see [flash-engine.md](flash-engine.md).

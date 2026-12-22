@@ -68,6 +68,11 @@ def _flash_home() -> Path:
     return Path(home).resolve() if home else Path(_env("DATA_DIR", "./data")).resolve() / "flash"
 
 
+def _dettato_home() -> Path:
+    home = _env("DETTATO_HOME", "")
+    return Path(home).resolve() if home else Path(_env("DATA_DIR", "./data")).resolve() / "dettato"
+
+
 def _deformer_home() -> Path:
     home = _env("DEFORMER_HOME", "")
     return Path(home).resolve() if home else Path(_env("DATA_DIR", "./data")).resolve() / "deformer"
@@ -151,6 +156,15 @@ class Settings:
     deformer_checkpoint: str = field(default_factory=lambda: _env("DEFORMER_CHECKPOINT", ""))
     deformer_device: str = field(default_factory=lambda: _env("DEFORMER_DEVICE", "cuda"))
 
+    # dettato (experimental): transcribes renders back to MIDI so Milestone 1c can say how
+    # closely each one followed the MIDI master. Its own environment (dettato_home/venv,
+    # or dettato_python for one you already have) and weights (dettato_home/weights).
+    dettato_home: Path = field(default_factory=lambda: _dettato_home())
+    dettato_python: str = field(default_factory=lambda: _env("DETTATO_PYTHON", ""))
+    dettato_device: str = field(default_factory=lambda: _env("DETTATO_DEVICE", "cuda"))
+    # "dettato" turns the render check on for every Milestone 1c run (experimental projects).
+    render_check: str = field(default_factory=lambda: _env("RENDER_CHECK", ""))
+
     sample_rate: int = 48000
 
     def flash_python_path(self) -> Path:
@@ -164,6 +178,12 @@ class Settings:
 
     def deformer_python_path(self) -> Path:
         venv = self.deformer_home / "venv"
+        return venv / "Scripts" / "python.exe" if os.name == "nt" else venv / "bin" / "python"
+
+    def dettato_python_path(self) -> Path:
+        if self.dettato_python:
+            return Path(self.dettato_python)
+        venv = self.dettato_home / "venv"
         return venv / "Scripts" / "python.exe" if os.name == "nt" else venv / "bin" / "python"
 
     def deformer_checkpoint_path(self) -> Path:

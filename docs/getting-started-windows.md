@@ -84,7 +84,37 @@ DeFormer splits a song into 12 stems. Its code and checkpoints are under CC BY-N
    faw deformer check
    ```
 
-### 7. Ollama (optional)
+### 7. dettato, the render check (optional, experimental)
+
+dettato transcribes a recording back to MIDI. Milestone 1c can use it to check each render against the MIDI master: it transcribes Flash's song, every cleaned stem and the plain guide renders, and the report says how many of the written notes each one played, on time and in tune. Its code and weights are Apache-2.0. Some of its training data carries non-commercial terms, so 4-FAW runs it in experimental projects only (see "Render check" in [milestone-1c.md](milestone-1c.md)).
+
+1. Set up dettato's own environment (about 3 GB, mostly PyTorch):
+
+   ```powershell
+   faw dettato setup
+   ```
+
+   To save the space, you can point 4-FAW at an environment that already has PyTorch, such as DeFormer's, and install dettato there instead: `faw settings set DETTATO_PYTHON "data\deformer\venv\Scripts\python.exe"`, then run the command `faw dettato setup` prints.
+
+2. Download its four models (28M parameters in all; no sign-in needed) and check it:
+
+   ```powershell
+   faw dettato download
+   faw dettato check
+   ```
+
+   Without the download, dettato fetches the models from Hugging Face on its first run.
+
+3. Try it on its own, if you like: `faw dettato transcribe song.wav --out song-notes.json`.
+
+4. Turn it on for a run, or for every run:
+
+   ```powershell
+   faw run m1c --mode experimental --render-check
+   faw settings set RENDER_CHECK dettato      # every Milestone 1c run in experimental mode
+   ```
+
+### 8. Ollama (optional)
 
 The planner asks a local language model for the song's score. Without Ollama it uses its rule-based score, which Milestone 1c is built around anyway. If you want it, install Ollama from ollama.com and run `ollama pull gpt-oss:20b`. `faw start` starts it when it isn't running.
 

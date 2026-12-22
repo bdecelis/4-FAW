@@ -226,6 +226,21 @@
       "checksum": null,
       "adapter": "deformer",
       "notes": "Optional stem separator for Milestone 1c (FAW_STEM_SEPARATOR_FAMILY=deformer). Licence checked 19 Dec 2026."
+    },
+    {
+      "id": "dettato",
+      "name": "dettato (audio to MIDI)",
+      "kind": "transcription",
+      "tasks": ["transcribe"],
+      "licence": "Apache-2.0 code and weights; some grouper and drum-model training data carries non-commercial terms (MUSDB18, MUSDB18-HQ, IRMAS), per its model cards",
+      "tier": "unclear",
+      "conditions": ["Experimental projects only, as asked", "Measurement only: its MIDI never goes into the audio"],
+      "training_data": "Synthetic instrument audio, URMP and other CC data (transcriber); Slakh2100, MusicNet, GuitarSet, Medley-solos-DB, OpenMIC-2018, MUSDB18 and IRMAS (grouper); in-house synthetic drums, CC sample libraries, MUSDB18-HQ and MusicNet (drums), per the model cards",
+      "hardware": "PyTorch; a CUDA GPU transcribes a 4-minute song in about 15 s (author's figure)",
+      "source": "https://github.com/kobimusic/dettato",
+      "checksum": null,
+      "adapter": "dettato",
+      "notes": "Render check for Milestone 1c (faw m1c --mode experimental --render-check). Licence and model cards checked 22 Dec 2026."
     }
   ]
 }

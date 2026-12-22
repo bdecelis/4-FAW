@@ -170,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     mc.add_argument("--mode", default="commercial", choices=["commercial", "experimental"])
     mc.add_argument("--stem-separator", choices=["htdemucs", "htdemucs_6stems", "deformer"], help="Which separator cuts the instruments (default: FAW_STEM_SEPARATOR_FAMILY); deformer needs --mode experimental")
     mc.add_argument("--release-flash", action="store_true", help="Stop the Flash service after its render, to free GPU memory")
+    mc.add_argument("--render-check", action="store_true", help="Transcribe the renders with dettato and compare them with the MIDI master (needs --mode experimental)")
 
     sp = sub.add_parser("separate", help="Split an audio file with the audio.cpp separator (vocals, or stems with --stems)")
     sp.add_argument("audio")
@@ -207,6 +208,21 @@ def main(argv: list[str] | None = None) -> int:
     dd.add_argument("--checkpoint", default="deformer_m.pt", help="Which checkpoint (default: deformer_m.pt, the best in DeFormer's own tables)")
     dd.add_argument("--dry-run", action="store_true")
     dsub.add_parser("check", help="Show whether DeFormer is ready")
+
+    dtp = sub.add_parser("dettato", help="Set up dettato, the experimental audio-to-MIDI render check")
+    dtsub = dtp.add_subparsers(dest="dettato_cmd", required=True)
+    dts = dtsub.add_parser("setup", help="Make dettato's Python environment and install PyTorch and dettato")
+    dts.add_argument("--python", help="A Python 3.12 or newer to build the environment with (default: uv, else the newest found)")
+    dts.add_argument("--torch-index-url", help="Install PyTorch from this index instead")
+    dts.add_argument("--cpu", action="store_true", help="Install the CPU build of PyTorch (works, slowly)")
+    dts.add_argument("--no-uv", action="store_true", help="Don't use uv even if it is installed")
+    dts.add_argument("--dry-run", action="store_true", help="Show the commands without running them")
+    dtd = dtsub.add_parser("download", help="Download dettato's four models from Hugging Face")
+    dtd.add_argument("--dry-run", action="store_true")
+    dtsub.add_parser("check", help="Show whether dettato is ready")
+    dtt = dtsub.add_parser("transcribe", help="Transcribe audio files to MIDI note lists (JSON), to try dettato on its own")
+    dtt.add_argument("audio", nargs="+")
+    dtt.add_argument("--out", help="Write the JSON here instead of printing it")
 
     st = sub.add_parser("start", help="Start what a real run needs (ACE-Step, Ollama, the Flash service if used) and wait until it answers")
     st.add_argument("--wait", type=float, default=900, help="Longest wait in seconds (default 900)")
@@ -289,6 +305,33 @@ def main(argv: list[str] | None = None) -> int:
         res = deformer.DeformerSeparator.from_settings(settings).check()
         print(json.dumps(res, indent=2))
         return 0 if res["ok"] else 1
+
+    if args.cmd == "dettato":
+        from . import dettato
+
+        if args.dettato_cmd == "setup":
+            return dettato.setup(settings, python=args.python, torch_index=args.torch_index_url, cpu=args.cpu, no_uv=args.no_uv, dry_run=args.dry_run)
+        if args.dettato_cmd == "download":
+            return dettato.download(settings, dry_run=args.dry_run)
+        tr = dettato.DettatoTranscriber.from_settings(settings)
+        if args.dettato_cmd == "check":
+            res = tr.check()
+            print(json.dumps(res, indent=2))
+            return 0 if res.get("ok") else 1
+        from pathlib import Path
+
+        try:
+            got = tr.transcribe([Path(a).resolve() for a in args.audio])
+        except dettato.DettatoError as e:
+            print(e)
+            return 1
+        text = json.dumps(got, indent=2)
+        if args.out:
+            Path(args.out).write_text(text, encoding="utf-8")
+            print(f"Wrote {args.out}")
+        else:
+            print(text)
+        return 0
 
     if args.cmd in ("start", "stop", "status", "run", "settings"):
         from . import launcher
@@ -389,6 +432,18 @@ def main(argv: list[str] | None = None) -> int:
                 print("DeFormer is non-commercial (CC BY-NC 4.0), so it only runs in experimental projects: add --mode experimental. Music made with its stems is not for sale.")
                 return 2
             settings = replace(settings, stem_separator_family=args.stem_separator)
+        render_check = args.render_check or settings.render_check.strip().lower() == "dettato"
+        if args.render_check and args.mode != "experimental":
+            print("The dettato render check is experimental, so it only runs in experimental projects: add --mode experimental.")
+            return 2
+        transcriber = None
+        if render_check:
+            from .dettato import DettatoTranscriber
+
+            transcriber = DettatoTranscriber.from_settings(settings)
+            if not transcriber.python.is_file():
+                print("dettato isn't set up, so the render check is skipped (faw dettato setup, then faw dettato download).")
+                transcriber = None
         runner = M1cRunner(
             ProjectStore(settings.data_dir),
             get_music_model(settings),
@@ -397,6 +452,7 @@ def main(argv: list[str] | None = None) -> int:
             Registry.load(),
             settings.data_dir / "experiments",
             separators=get_separators(settings),
+            transcriber=transcriber,
             fluidsynth=settings.fluidsynth,
             soundfont=settings.soundfont,
         )
@@ -414,6 +470,7 @@ def main(argv: list[str] | None = None) -> int:
             lyrics=Path(args.lyrics_file).read_text(encoding="utf-8") if args.lyrics_file else M1C_LYRICS,
             midi=midi,
             flash_wav=flash_wav,
+            render_check=render_check,
             bpm=args.bpm,
             key=args.key,
             base_seed=args.seed,

@@ -238,6 +238,10 @@ Settings come from environment variables, then from `faw.env` next to this READM
 | `FAW_DEFORMER_HOME` | `data/deformer` | DeFormer's environment and checkpoints |
 | `FAW_DEFORMER_CHECKPOINT` | `FAW_DEFORMER_HOME/checkpoints/deformer_m.pt` | Which DeFormer checkpoint |
 | `FAW_DEFORMER_DEVICE` | `cuda` | `cuda` or `cpu` |
+| `FAW_DETTATO_HOME` | `data/dettato` | dettato's environment and models (render check) |
+| `FAW_DETTATO_PYTHON` | empty | Use another environment's Python for dettato |
+| `FAW_DETTATO_DEVICE` | `cuda` | `cuda` or `cpu` |
+| `FAW_RENDER_CHECK` | empty | `dettato` runs the render check in every experimental Milestone 1c run |
 | `FAW_ACESTEP_DIR` | empty | The ACE-Step 1.5 folder, so `faw start` can start its server |
 | `FAW_ACESTEP_START` | `uv run acestep-api` | The command `faw start` runs there |
 | `FAW_ACESTEP_CONFIG` | `acestep-v15-base` | The model ACE-Step loads (its `ACESTEP_CONFIG_PATH`) |

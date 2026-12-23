@@ -222,7 +222,10 @@ Settings come from environment variables, then from `faw.env` next to this READM
 | `FAW_LLM_MODEL` | `gpt-oss:20b` | Model name on that server |
 | `FAW_FLASH_URL` | `http://127.0.0.1:23765` | ACE Music V1 Flash service (Milestone 1b) |
 | `FAW_FLASH_TIMEOUT_S` | `2400` | Longest wait for one Flash render |
-| `FAW_FLASH_ENGINE` | `auto` | `builtin` (4-FAW runs Flash itself), `service`, or `auto`: built in once `faw flash setup` has run. More in [docs/flash-engine.md](docs/flash-engine.md) |
+| `FAW_FLASH_ENGINE` | `auto` | `cpp` (acemusic.cpp), `builtin` (4-FAW runs Flash itself in Python), `service`, or `auto`: acemusic.cpp once it is set up, with the built-in engine as its fallback, else built in once `faw flash setup` has run. More in [docs/flash-engine.md](docs/flash-engine.md) |
+| `FAW_ACEMUSIC_DIR` | empty | The acemusic.cpp folder (with `acemusic-generate.exe`) |
+| `FAW_ACEMUSIC_MODELS` | that folder's `models` | acemusic.cpp's GGUF models (`faw native models acemusic`) |
+| `FAW_ACEMUSIC_DEVICE` | empty | `Vulkan0` for the Vulkan build, `cpu` to force the processor |
 | `FAW_FLASH_HOME` | `data/flash` | The built-in engine's environment and models |
 | `FAW_FLUIDSYNTH` | `fluidsynth` | FluidSynth program for guide renders (optional) |
 | `FAW_SOUNDFONT` | empty | General MIDI `.sf2` file for FluidSynth; empty uses the built-in synth |
@@ -245,6 +248,11 @@ Settings come from environment variables, then from `faw.env` next to this READM
 | `FAW_ACESTEP_DIR` | empty | The ACE-Step 1.5 folder, so `faw start` can start its server |
 | `FAW_ACESTEP_START` | `uv run acestep-api` | The command `faw start` runs there |
 | `FAW_ACESTEP_CONFIG` | `acestep-v15-base` | The model ACE-Step loads (its `ACESTEP_CONFIG_PATH`) |
+| `FAW_ACESTEP_ENGINE` | `auto` | `cpp` (acestep.cpp's ace-server), `python`, or `auto`: acestep.cpp once it is set up, with the Python server as its fallback |
+| `FAW_ACESTEP_CPP_DIR` | empty | The acestep.cpp folder (with `ace-server.exe`) |
+| `FAW_ACESTEP_CPP_MODELS` | that folder's `models` | acestep.cpp's GGUF models (`faw native models acestep`) |
+| `FAW_ACESTEP_CPP_URL` | `http://127.0.0.1:8085` | Where ace-server listens |
+| `FAW_ACESTEP_CPP_BASE` / `_TURBO` | `acestep-v15-base-Q8_0` / `acestep-v15-turbo-Q8_0` | The DiT models ace-server renders with |
 | `FAW_SETTINGS_FILE` | `faw.env` | Read settings from this file instead of `faw.env` |
 
 ## Developing

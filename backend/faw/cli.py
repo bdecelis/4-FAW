@@ -43,10 +43,16 @@ def _flash_problem(flash, methods) -> str | None:
     return None if res.get("ok") else str(res.get("detail") or "ACE Music Flash isn't ready.")
 
 
-ACESTEP_START = """Start ACE-Step's API server with the base model first (README, step 2), in its own folder:
+ACESTEP_START = """Start ACE-Step first: `faw start` starts it for you once its folder is set. By hand, start
+ACE-Step's API server with the base model (README, step 2), in its own folder:
     $env:ACESTEP_CONFIG_PATH="acestep-v15-base"; uv run acestep-api      (Windows PowerShell)
     ACESTEP_CONFIG_PATH=acestep-v15-base uv run acestep-api              (Linux)
 Leave it running, then run this again. `faw check` shows whether 4-FAW can reach it."""
+
+
+ACESTEP_CPP_START = """Start acestep.cpp's server first: `faw start` starts it, or by hand, in the acestep.cpp folder:
+    .\\ace-server.exe --models models --port 8085      (Windows PowerShell)
+Leave it running, then run this again. `faw native check` shows what is in place."""
 
 
 def _acestep_problem(runner, opts) -> str | None:
@@ -58,7 +64,8 @@ def _acestep_problem(runner, opts) -> str | None:
     if res.get("ok"):
         return None
     detail = str(res.get("detail") or "ACE-Step isn't ready.").rstrip(".")
-    return f"{detail}.\nThis run uses ACE-Step for {'; '.join(uses)}.\n{ACESTEP_START}"
+    how = ACESTEP_CPP_START if getattr(runner.model, "ENGINE", "") == "cpp" else ACESTEP_START
+    return f"{detail}.\nThis run uses ACE-Step for {'; '.join(uses)}.\n{how}"
 
 
 def _run_experiment(runner, opts) -> int:
@@ -224,6 +231,16 @@ def main(argv: list[str] | None = None) -> int:
     dtt.add_argument("audio", nargs="+")
     dtt.add_argument("--out", help="Write the JSON here instead of printing it")
 
+    nv = sub.add_parser("native", help="acemusic.cpp and acestep.cpp, the C++ Flash and ACE-Step: download their models, check them")
+    nvsub = nv.add_subparsers(dest="native_cmd", required=True)
+    nvm = nvsub.add_parser("models", help="Download the GGUF models for acemusic.cpp (Flash) or acestep.cpp (ACE-Step)")
+    nvm.add_argument("which", choices=["acemusic", "acestep", "both"])
+    nvm.add_argument("--accept-licence", "--accept-license", action="store_true", dest="accept_licence", help="You accept the ACE Music v1 Flash Community License (for acemusic)")
+    nvm.add_argument("--lm", choices=["4B", "1.7B", "0.6B"], default="4B", help="acestep.cpp's language model size (default 4B; smaller fits less memory)")
+    nvm.add_argument("--no-turbo", action="store_true", help="Skip acestep.cpp's turbo DiT (4-FAW renders with the base DiT)")
+    nvm.add_argument("--dry-run", action="store_true")
+    nvsub.add_parser("check", help="Show whether acemusic.cpp and acestep.cpp are in place")
+
     st = sub.add_parser("start", help="Start what a real run needs (ACE-Step, Ollama, the Flash service if used) and wait until it answers")
     st.add_argument("--wait", type=float, default=900, help="Longest wait in seconds (default 900)")
     st.add_argument("--dry-run", action="store_true", help="Show what would be started")
@@ -332,6 +349,25 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(text)
         return 0
+
+    if args.cmd == "native":
+        from . import native
+
+        if args.native_cmd == "check":
+            res = native.check(settings)
+            if settings.backend != "real":
+                res["note"] = "FAW_BACKEND isn't 'real', so runs use the test synthesiser; set it to real to use these."
+            print(json.dumps(res, indent=2))
+            return 0 if all(v["ok"] for k, v in res.items() if k != "note") else 1
+        code = 0
+        if args.which in ("acemusic", "both"):
+            if not args.accept_licence and not args.dry_run:
+                print("The Flash weights are under the ACE Music v1 Flash Community License. Read it, then run this again with --accept-licence.")
+                return 1
+            code |= native.download_acemusic(settings, dry_run=args.dry_run)
+        if args.which in ("acestep", "both"):
+            code |= native.download_acestep(settings, lm=args.lm, turbo=not args.no_turbo, dry_run=args.dry_run)
+        return code
 
     if args.cmd in ("start", "stop", "status", "run", "settings"):
         from . import launcher

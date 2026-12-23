@@ -182,24 +182,32 @@ class MockFlash:
 
 
 def get_flash_model(settings: Settings) -> Any:
-    """The Flash engine to use: the mock, the built-in engine or the Flash service.
+    """The Flash engine to use: the mock, acemusic.cpp, the built-in engine or the service.
 
-    FAW_FLASH_ENGINE picks "builtin" or "service"; "auto" (the default) uses the built-in
-    engine once `faw flash setup` and `faw flash download` have run, else the service.
+    FAW_FLASH_ENGINE picks "cpp", "builtin" or "service". "auto" (the default) uses
+    acemusic.cpp once FAW_ACEMUSIC_DIR holds it and its models, with the built-in engine
+    as its fallback; else the built-in engine once `faw flash setup` and `faw flash
+    download` have run; else the service.
     """
     if settings.backend != "real":
         return MockFlash()
+    from .flash_cpp import AceMusicCppFlash, FallbackFlash, cpp_ready
     from .flash_local import LocalFlash, find_builtin
 
     engine = settings.flash_engine.strip().lower()
-    if engine not in ("auto", "builtin", "service"):
-        raise ValueError(f"FAW_FLASH_ENGINE must be auto, builtin or service, not {settings.flash_engine!r}")
+    if engine not in ("auto", "cpp", "builtin", "service"):
+        raise ValueError(f"FAW_FLASH_ENGINE must be auto, cpp, builtin or service, not {settings.flash_engine!r}")
+    if engine == "cpp":
+        return AceMusicCppFlash(settings)
     if engine == "builtin":
         return LocalFlash(find_builtin(settings) or settings)
     if engine == "auto":
         found = find_builtin(settings)
-        if found is not None:
-            return LocalFlash(found)
+        builtin = LocalFlash(found) if found is not None else None
+        if cpp_ready(settings):
+            return FallbackFlash(AceMusicCppFlash(settings), builtin)
+        if builtin is not None:
+            return builtin
     return FlashModel(settings)
 
 

@@ -49,6 +49,57 @@ faw flash check
 
 `faw flash check` shows `"lm_backend"`, the language-model runtime the next render will use. See "Flash speed" below.
 
+### 4a. The C++ engines: acemusic.cpp and acestep.cpp (optional, faster)
+
+[acemusic.cpp](https://github.com/betweentwomidnights/acemusic.cpp) runs ACE Music Flash, and [acestep.cpp](https://github.com/betweentwomidnights/acestep.cpp) runs ACE-Step 1.5, as native programs with no Python. Once they are in place 4-FAW uses them first: Flash renders through `acemusic-generate`, following the same ABC score, and `faw start` starts acestep.cpp's `ace-server` instead of ACE-Step's Python server. Steps 3 and 4 stay as the fallbacks (see "If a C++ engine fails" below), so keep them if you have them.
+
+Both are MIT-licensed code. The models they download are the same weights under the same licences as before: the ACE Music v1 Flash Community License for Flash, MIT for ACE-Step 1.5.
+
+**acemusic.cpp (Flash)**
+
+1. Open acemusic.cpp's [releases page](https://github.com/betweentwomidnights/acemusic.cpp/releases) and download the newest Windows zip for your graphics card: the CUDA one for an NVIDIA card, the Vulkan one otherwise. (4-FAW was written against v0.1.11.)
+2. If Windows marks the zip as downloaded from the internet, right-click it, choose **Properties**, tick **Unblock** and press OK before you extract it.
+3. Extract it to a folder of its own, for example `E:\AI\acemusic.cpp`. `acemusic-generate.exe` should be in that folder or in its `bin` folder.
+4. Tell 4-FAW where it is, and fetch the models (read the licence it names first):
+
+   ```powershell
+   faw settings set ACEMUSIC_DIR "E:\AI\acemusic.cpp"
+   faw native models acemusic --accept-licence
+   ```
+
+   The models go into the folder's `models` folder, each file checked against the checksum list that acemusic.cpp pins. To keep them elsewhere, set `ACEMUSIC_MODELS` first. If a download stops, run the same command again and it carries on.
+5. With the Vulkan build, also run `faw settings set ACEMUSIC_DEVICE Vulkan0`. To force the processor instead of the graphics card, use `cpu` (slow).
+
+**acestep.cpp (ACE-Step)**
+
+1. Open acestep.cpp's [releases page](https://github.com/betweentwomidnights/acestep.cpp/releases) and download the newest Windows zip for your graphics card, as above. (4-FAW was written against v0.1.9.) Unblock it if Windows asks, as above.
+2. Extract it to a folder of its own, for example `E:\AI\acestep.cpp`. `ace-server.exe` should be in that folder or in its `bin` folder.
+3. Tell 4-FAW where it is, and fetch the models:
+
+   ```powershell
+   faw settings set ACESTEP_CPP_DIR "E:\AI\acestep.cpp"
+   faw native models acestep
+   ```
+
+   This fetches the VAE, the text encoder, the 4B language model and the base and turbo DiTs (8-bit). The base DiT is the one 4-FAW needs for lego, extract and complete. If your card runs short of memory, use `--lm 1.7B` for a smaller language model.
+
+**Then check both:**
+
+```powershell
+faw native check
+```
+
+Each part shows `"ok": true` once its program and models are in place. `faw start` now starts `ace-server` in a window of its own on port 8085 (set `ACESTEP_CPP_URL` to change it), and `faw status` shows it.
+
+**If a C++ engine fails:** when acemusic.cpp's render fails, the built-in Python Flash engine (step 4) renders instead, if it is set up, and the run's report says so. When acestep.cpp fails, 4-FAW uses ACE-Step's Python server (step 3), but only if that server is already running, since both on one card at once may not fit. To go back to the Python engines for good:
+
+```powershell
+faw settings set FLASH_ENGINE builtin
+faw settings set ACESTEP_ENGINE python
+```
+
+and `auto` puts the C++ engines first again.
+
 ### 5. The vocal separator (audio.cpp, optional but recommended)
 
 Follow "Set up the vocal separator" in [milestone-1c.md](milestone-1c.md), then save the two paths:
@@ -84,13 +135,43 @@ DeFormer splits a song into 12 stems. Its code and checkpoints are under CC BY-N
    faw deformer check
    ```
 
-### 7. Ollama (optional)
+### 7. dettato, the render check (optional, experimental)
+
+dettato transcribes a recording back to MIDI. Milestone 1c can use it to check each render against the MIDI master: it transcribes Flash's song, every cleaned stem and the plain guide renders, and the report says how many of the written notes each one played, on time and in tune. Its code and weights are Apache-2.0. Some of its training data carries non-commercial terms, so 4-FAW runs it in experimental projects only (see "Render check" in [milestone-1c.md](milestone-1c.md)).
+
+1. Set up dettato's own environment (about 3 GB, mostly PyTorch):
+
+   ```powershell
+   faw dettato setup
+   ```
+
+   To save the space, you can point 4-FAW at an environment that already has PyTorch, such as DeFormer's, and install dettato there instead: `faw settings set DETTATO_PYTHON "data\deformer\venv\Scripts\python.exe"`, then run the command `faw dettato setup` prints.
+
+2. Download its four models (28M parameters in all; no sign-in needed) and check it:
+
+   ```powershell
+   faw dettato download
+   faw dettato check
+   ```
+
+   Without the download, dettato fetches the models from Hugging Face on its first run.
+
+3. Try it on its own, if you like: `faw dettato transcribe song.wav --out song-notes.json`.
+
+4. Turn it on for a run, or for every run:
+
+   ```powershell
+   faw run m1c --mode experimental --render-check
+   faw settings set RENDER_CHECK dettato      # every Milestone 1c run in experimental mode
+   ```
+
+### 8. Ollama (optional)
 
 The planner asks a local language model for the song's score. Without Ollama it uses its rule-based score, which Milestone 1c is built around anyway. If you want it, install Ollama from ollama.com and run `ollama pull gpt-oss:20b`. `faw start` starts it when it isn't running.
 
 ## Each time: run a test
 
-**One click:** double-click `Start-4FAW.cmd` in the 4-FAW folder. It activates the environment, runs `faw start` (which starts ACE-Step in a window of its own, and Ollama if installed, then waits until they answer), and leaves you at a prompt. Type the test there:
+**One click:** double-click `Start-4FAW.cmd` in the 4-FAW folder. It activates the environment, runs `faw start` (which starts ACE-Step, or acestep.cpp's server once step 4a is done, in a window of its own, and Ollama if installed, then waits until they answer), and leaves you at a prompt. Type the test there:
 
 ```
 faw m1c
@@ -101,7 +182,10 @@ faw m1c
 ```powershell
 faw run m1c --lyrics-file my-lyrics.txt --key "E minor" --bpm 96
 faw run m1c --mode experimental --stem-separator deformer
+faw run m1c --chord-check --align-first-beat
 ```
+
+`--chord-check` and `--align-first-beat` are options described in [milestone-1c.md](milestone-1c.md#chord-check-option). To have every run use them, save them once: `faw settings set CHORD_CHECK 1` and `faw settings set ALIGN_FIRST_BEAT 1`. Neither needs anything installed.
 
 Other commands:
 
@@ -130,5 +214,8 @@ These are Flash's measurements, not 4-FAW's. If a faster runtime fails on your c
 - **`faw start` says ACE-Step is missing:** set `ACESTEP_DIR` (step 2). If it says `uv` isn't on the PATH, install uv or set `FAW_ACESTEP_START` to the command you use.
 - **ACE-Step doesn't answer within 15 minutes:** look at its window. The first start downloads models; run `faw start` again once it finishes.
 - **A test stops before it starts:** it checked Flash and ACE-Step first and says which one isn't reachable and how to start it.
+- **`faw native check` says a program is missing:** check that `ACEMUSIC_DIR` or `ACESTEP_CPP_DIR` points at the folder you extracted, with the `.exe` in it or in its `bin` folder.
+- **acemusic.cpp fails on a Vulkan card:** set `ACEMUSIC_DEVICE` to `Vulkan0` (step 4a). The run's report shows the program's own error.
+- **ace-server's window closes at once:** a model is missing or the wrong build for your card. Run `faw native check`, then `faw native models acestep` again.
 - **Triton or the kernel fails to install:** `faw flash speedup` skips that step and Flash keeps working on the slower runtime.
 - **DeFormer download refused:** accept the form on its Hugging Face page and run the `hf.exe auth login` step again.

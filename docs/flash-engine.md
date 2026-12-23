@@ -11,6 +11,10 @@
 
 The runner calls the same internal pieces as the package's own `python -m acemusic.generate` command. Those pieces aren't a published API, which is why setup pins one release. A newer release may need small changes to the runner.
 
+## The C++ engine (acemusic.cpp)
+
+acemusic.cpp runs the same Flash model as a native program, from GGUF conversions of the weights, with no Python. 4-FAW hands it the same ABC score, lyrics, tempo, key and metre, and reads back its WAV. With `FAW_FLASH_ENGINE=auto` it comes first once `FAW_ACEMUSIC_DIR` holds the program and its models; if a render fails, this page's Python engine renders instead and the report says so. Setting it up is step 4a of [getting-started-windows.md](getting-started-windows.md). acemusic.cpp's own notes say the score guides generation rather than enforcing a DAW grid, the same as the Python engine.
+
 ## Set it up (Windows PowerShell)
 
 ```powershell
@@ -43,7 +47,7 @@ faw m1c
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `FAW_FLASH_ENGINE` | `auto` | `builtin`, `service` (the ACE Music app or `acemusic service`), or `auto`: built in once it's set up, else the service |
+| `FAW_FLASH_ENGINE` | `auto` | `cpp` (acemusic.cpp), `builtin`, `service` (the ACE Music app or `acemusic service`), or `auto`: acemusic.cpp once it's set up (built in as its fallback), else built in once it's set up, else the service |
 | `FAW_FLASH_HOME` | `data/flash` | Where the Flash environment, models and temporary sessions go |
 | `FAW_FLASH_PYTHON` | `FAW_FLASH_HOME/venv` | Use a Flash environment you made yourself |
 | `FAW_FLASH_MODELS` | `FAW_FLASH_HOME/models` | Use model folders you already have, for example the desktop app's |

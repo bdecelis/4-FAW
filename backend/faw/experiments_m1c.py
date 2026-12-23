@@ -56,7 +56,7 @@ from .planner import Planner, PlannedStem
 from .project_store import Grid, Project, ProjectStore
 from .registry import LicenceError, Registry
 from .render import render_parts
-from .score import check_score
+from .score import Key, check_score
 from .separate import MockSeparator, SeparatorError, stems_for_track, vocal_split
 
 Progress = Callable[[float, str], None]
@@ -102,6 +102,10 @@ class M1cOptions:
     gate: bool = True
     max_shift_ms: float = 80.0
     release_flash: bool = False
+    render_check: bool = False  # transcribe the renders with dettato and compare them with the score (experimental)
+    chord_check: bool = False  # the chord heard in each bar of each render against the score's chord
+    align_first_beat: bool = False  # move Flash's song so its first beat meets the score's, before the timing lock
+    first_beat_max_s: float = 2.0  # the widest first-beat move searched, in seconds
     mode: str = "commercial"
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -117,11 +121,13 @@ class M1cRunner(M1bRunner):
         out_root: Path,
         *,
         separators: dict[str, Any] | None = None,
+        transcriber: Any = None,
         fluidsynth: str = "fluidsynth",
         soundfont: str = "",
     ):
         super().__init__(store, model, flash, planner, registry, out_root, fluidsynth=fluidsynth, soundfont=soundfont)
         self.separators = separators or {}
+        self.transcriber = transcriber  # dettato, for the render check (experimental)
 
     def acestep_uses(self, opts: M1cOptions) -> list[str]:
         """What this run needs ACE-Step for (empty: it can run without ACE-Step)."""
@@ -245,12 +251,118 @@ class M1cRunner(M1bRunner):
                     except ACESTEP_ERRORS as e:
                         report.setdefault("problems", []).append(f"{METHODS['guide_cover']} at {s} didn't run, because ACE-Step failed: {e}")
 
+        if opts.chord_check:
+            progress(0.98, "Chord check: the chord heard in each bar")
+            report["chord_check"] = self._chord_check(ctx)
+        if opts.render_check:
+            progress(0.985, "Render check: transcribing the renders with dettato")
+            report["render_check"] = self._render_check(ctx, opts)
         report["summary"] = summarise(report)
         (out / "results.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
         (out / "report.md").write_text(render_markdown(report), encoding="utf-8")
         write_listening_sheet(out / "listening-sheet.csv", report)
         progress(1.0, f"Report written to {out}")
         return report
+
+    # -- chord check (no model) ------------------------------------------------------------
+    def _chord_check(self, ctx: _Ctx) -> dict[str, Any]:
+        """The chord heard in each bar of each render against the score's chord for that
+        bar. The guides play the score exactly, so their row is the baseline: it shows how
+        often the chord reader itself is wrong on this song."""
+        key_pcs = Key(ctx.score.key).scale
+        rows = []
+        for f, folder, part in self._chord_check_files(ctx):
+            try:
+                x = au.read_audio(f, ctx.grid.sample_rate)
+            except Exception as e:  # noqa: BLE001
+                rows.append({"file": f"{folder}/{f.name}", "method": folder, "part": part, "error": str(e)})
+                continue
+            res = analysis.chord_check(x, ctx.grid.sample_rate, ctx.grid, ctx.score.chords, key_pcs)
+            rows.append({"file": f"{folder}/{f.name}", "method": folder, "part": part, **res})
+        return {"key": ctx.score.key, "chords": ctx.score.chords, "rows": rows}
+
+    def _chord_check_files(self, ctx: _Ctx) -> list[tuple[Path, str, str]]:
+        """(file, folder, what it holds): the whole-song files and every pitched
+        instrument stem (drums and vocals carry no chords)."""
+        out: list[tuple[Path, str, str]] = []
+        guides_mix = ctx.out / "guides" / "99-guides-mixed.wav"
+        if guides_mix.is_file():
+            out.append((guides_mix, "guides", "whole song (baseline)"))
+        for f, folder, stem in self._render_check_files(ctx):
+            if folder == "guides":
+                continue
+            if stem is None:
+                out.append((f, folder, "Flash's song"))
+                continue
+            part = ctx.parts.get(stem.name)
+            if stem.track in ("vocals", "backing_vocals") or (part is not None and part.is_drum):
+                continue
+            out.append((f, folder, stem.name))
+        for folder in sorted(d for d in ctx.out.iterdir() if d.is_dir() and d.name not in ("score", "guides")):
+            for name, what in (("02-instrumental.wav", "instrumental"), ("99-stems-mixed.wav", "stems mixed")):
+                if (folder / name).is_file():
+                    out.append((folder / name, folder.name, what))
+        return out
+
+    # -- render check (dettato, experimental) ----------------------------------------------
+    def _render_check(self, ctx: _Ctx, opts: M1cOptions) -> dict[str, Any]:
+        """Transcribe the guides, Flash's song and every cleaned stem back to MIDI and
+        compare each with its part of the MIDI master. The guides are the baseline: they
+        play the master exactly, so their scores show how much dettato itself misses."""
+        from .dettato import DettatoError, compare
+
+        tr = self.transcriber
+        if tr is None:
+            return {"skipped": "dettato isn't set up (faw dettato setup, then faw dettato download)."}
+        try:
+            entry = self.registry.check(tr.model_id, opts.mode, "transcribe")
+        except LicenceError as e:
+            return {"skipped": f"{e}. Run with --mode experimental to use it."}
+        files = self._render_check_files(ctx)
+        try:
+            got = tr.transcribe([f for f, _, _ in files])
+        except DettatoError as e:
+            return {"skipped": str(e)}
+        by_name = ctx.parts
+        rows = []
+        for f, folder, stem in files:
+            if stem is None:  # the whole song: every part
+                notes = [n for p in by_name.values() if not p.is_drum for n in _part_seconds(p, ctx.grid)]
+                drums = [s for p in by_name.values() if p.is_drum for s, _, _ in _part_seconds(p, ctx.grid)]
+                what = "whole song"
+            else:
+                p = by_name.get(stem.name)
+                if p is None:
+                    continue
+                secs = _part_seconds(p, ctx.grid)
+                notes, drums = ([], [s for s, _, _ in secs]) if p.is_drum else (secs, [])
+                what = stem.name
+            rows.append({"file": f"{folder}/{f.name}", "method": folder, "part": what, **compare(got.get(str(f), {}).get("tracks", []), notes, drums)})
+        return {"engine": "dettato", "licence": entry.licence, "rows": rows}
+
+    def _render_check_files(self, ctx: _Ctx) -> list[tuple[Path, str, PlannedStem | None]]:
+        """(file, folder, the stem it plays or None for the whole song) for every render."""
+        slugs = sorted(((_slug(st.name), st) for st in ctx.plan.stems), key=lambda t: -len(t[0]))
+
+        def stem_of(core: str) -> PlannedStem | None:
+            return next((st for slug, st in slugs if core == slug or core.startswith(slug + "-")), None)
+
+        out: list[tuple[Path, str, PlannedStem | None]] = []
+        for folder in sorted(d for d in ctx.out.iterdir() if d.is_dir() and d.name != "score"):
+            wavs = sorted(folder.glob("*.wav"))
+            if folder.name == "guides":
+                picks = [w for w in wavs if not w.name.startswith("99-")]
+            else:
+                mix = [w for w in wavs if w.name.startswith("01-flash-full-mix")] or [w for w in wavs if w.name.startswith("00-flash-full-mix")]
+                picks = mix + [w for w in wavs if w.stem.endswith("-clean")]
+            for w in picks:
+                core = w.stem.split("-", 1)[1] if w.stem[:2].isdigit() else w.stem
+                core = core.removesuffix("-clean")
+                if core.startswith("flash-full-mix"):
+                    out.append((w, folder.name, None))
+                elif (st := stem_of(core)) is not None:
+                    out.append((w, folder.name, st))
+        return out
 
     # -- helpers -----------------------------------------------------------------------
     def _parts_from_midi(self, path: Path, score: Any) -> list[Part]:
@@ -344,6 +456,18 @@ class M1cRunner(M1bRunner):
         # Line the whole song up with the MIDI grid first, so every stem starts from it.
         rhythm = [p for p in ctx.parts.values() if p.is_drum] or [p for p in ctx.parts.values() if p.track not in ("vocals", "backing_vocals")]
         times = sorted({s for p in rhythm for s, _, _ in _part_seconds(p, ctx.grid)})
+        first_beat: dict[str, Any] = {}
+        if times:
+            # Where Flash's beat sits against the score, searched over seconds; the timing
+            # lock below only looks 80 ms either way. Measured on every run, moved only
+            # with align_first_beat.
+            beat_s = 60.0 / ctx.grid.bpm
+            if opts.align_first_beat:
+                mix, first_beat = cleanup.align_first_beat(mix, sr, times, beat_s=beat_s, max_shift=opts.first_beat_max_s, min_shift=opts.max_shift_ms / 1000)
+                if first_beat.get("applied"):
+                    au.write_wav(mdir / "01-flash-full-mix-first-beat.wav", mix, sr)
+            else:
+                first_beat = {**cleanup.first_beat_offset(mix, sr, times, beat_s=beat_s, max_shift=opts.first_beat_max_s), "applied": False, "why_not": "align_first_beat is off"}
         mix_lock: dict[str, Any] = {}
         if opts.lock and times:
             mix, mix_lock = cleanup.timing_lock(mix, sr, times, max_shift=opts.max_shift_ms / 1000)
@@ -436,7 +560,7 @@ class M1cRunner(M1bRunner):
         if vocal_clean is not None:
             clean_audio.append(vocal_clean)
         au.write_wav(mdir / "98-stems-raw-mix.wav", au.mix(raw_audio, ctx.grid.length), sr)
-        res = self._finish(METHODS["flash_song"], project, stems, clean_audio, mdir, ctx, t0, {"mix_lock": mix_lock, "notes": notes_out})
+        res = self._finish(METHODS["flash_song"], project, stems, clean_audio, mdir, ctx, t0, {"mix_lock": mix_lock, "first_beat": first_beat, "notes": notes_out})
         res["flash"] = {
             "mix_key_estimate": analysis.key_estimate(mix, sr),
             "mix_follows_melody": analysis.score_adherence(mix, sr, _melody_seconds(ctx.score, ctx.grid)).get("margin"),
@@ -553,6 +677,15 @@ def render_markdown(r: dict[str, Any]) -> str:
                     f"| {name} | {_fmt(s.get('syllable_onset_f1'))} | {_fmt(s.get('score_margin'))} | "
                     f"{_fmt(c.get('gap_leak_db_before'))} → {_fmt(c.get('gap_leak_db_after'))} | {_fmt(s.get('bleed_vs_guide'))} |"
                 )
+        fb = fs.get("first_beat") or {}
+        if fb:
+            how = "and it was moved by that much" if fb.get("applied") else f"not moved ({fb.get('why_not', 'off')})"
+            lines += [
+                "",
+                f"Flash's first beat: {fb.get('offset_ms')} ms {'late' if (fb.get('offset_ms') or 0) >= 0 else 'early'} against the score "
+                f"(sure: {'yes' if fb.get('sure') else 'no'}, margin over a one-beat shift {_fmt(fb.get('margin'))}; first sound at "
+                f"{_fmt(fb.get('first_onset_s'))} s, first written note at {_fmt(fb.get('first_written_s'))} s), {how}.",
+            ]
         if fs.get("mix_lock"):
             lines += ["", f"Flash's song was moved {fs['mix_lock'].get('lag_ms')} ms to sit on the MIDI grid (confidence {fs['mix_lock'].get('confidence')})."]
         for note in fs.get("notes") or []:
@@ -574,6 +707,51 @@ def render_markdown(r: dict[str, Any]) -> str:
                 f"{_fmt(shift)} | {_fmt(c.get('timing_before', {}).get('median_ms'))} → {_fmt(c.get('timing_after', {}).get('median_ms'))} | "
                 f"{_fmt(c.get('gap_leak_db_before'))} → {_fmt(c.get('gap_leak_db_after'))} | {_fmt(s.get('bleed_vs_guide'))} |"
             )
+    cc = r.get("chord_check")
+    if cc:
+        lines += [
+            "",
+            "## Chord check",
+            "",
+            "The chord heard in each bar, read from its pitch content, against the score's chord for that bar. **Chord** counts the same root and, "
+            "where the score's chord has a third, the same major or minor; **root** counts the root alone; **fits** counts a heard chord sharing two "
+            "notes with the written one. The guides play the score exactly, so their row shows how often the chord reader itself is wrong: read the "
+            "rest against it. A lone bass line reads as a chord on its own note, so for bass the root share is the one to trust.",
+            "",
+            "| File | Holds | Chord | Root | Fits | Bars compared |",
+            "|---|---|---|---|---|---|",
+        ]
+        for row in cc.get("rows", []):
+            if row.get("error"):
+                lines.append(f"| {row['file']} | {row['part']} | could not read: {row['error']} | | | |")
+                continue
+            lines.append(f"| {row['file']} | {row['part']} | {_fmt(row.get('chord_match'))} | {_fmt(row.get('root_match'))} | {_fmt(row.get('fits'))} | {row.get('bars_compared')} of {row.get('bars')} |")
+        flash_rows = [row for row in cc.get("rows", []) if row.get("part") == "Flash's song" and row.get("per_bar")]
+        if flash_rows:
+            heard = " | ".join(f"{b['written']}→{b['heard']}" for b in flash_rows[0]["per_bar"])
+            lines += ["", f"Flash's song, bar by bar (written→heard): {heard}"]
+    rc = r.get("render_check")
+    if rc:
+        lines += ["", "## Render check (dettato, experimental)", ""]
+        if rc.get("skipped"):
+            lines.append(f"Not run: {rc['skipped']}")
+        else:
+            lines += [
+                "dettato transcribed each render back to MIDI, and each transcription was compared with its part of the MIDI master: a note counts when "
+                "its start is within 50 ms and its pitch matches. The guides play the master exactly, so their rows show how much dettato itself misses; "
+                "read the other rows against them. dettato writes performance MIDI, names instruments roughly (all pitched notes are pooled here), covers "
+                "the 88 piano keys and was benchmarked by its author. It only measures: its MIDI never goes into the audio.",
+                "",
+                "| File | Part | Notes (F1) | Any octave (F1) | Drums (F1) | Heard / written | Median offset (ms) |",
+                "|---|---|---|---|---|---|---|",
+            ]
+            for row in rc.get("rows", []):
+                n, o, d = row.get("notes") or {}, row.get("notes_any_octave") or {}, row.get("drums") or {}
+                main = n or d
+                lines.append(
+                    f"| {row['file']} | {row['part']} | {_fmt(n.get('f1'))} | {_fmt(o.get('f1'))} | {_fmt(d.get('f1'))} | "
+                    f"{_fmt(main.get('heard'))} / {_fmt(main.get('written'))} | {_fmt(main.get('median_offset_ms'))} |"
+                )
     lines += [
         "",
         "## How to read the numbers",

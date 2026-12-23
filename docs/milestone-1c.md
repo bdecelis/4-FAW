@@ -135,9 +135,49 @@ Listen first; the numbers only point your ears at problems.
 
 Fill in `listening-sheet.csv` with your picks and notes.
 
+## Chord check (option)
+
+With `--chord-check` (or `FAW_CHORD_CHECK=1` in `faw.env`), the report adds a "Chord check" table: for the guides, Flash's song, its instrumental, every cleaned pitched stem and each method's mix, how often the chord heard in a bar is the score's chord for that bar. It reads each bar's pitch content and picks the closest major or minor chord, leaning towards chords in the song's key when a bar is unclear. It needs no model and adds a few seconds.
+
+- **Chord:** same root, and same major or minor where the score's chord has a third. Power chords such as `C5` match on their root.
+- **Root:** same root, whatever the quality. For a bass stem this is the column to trust, since one bass note reads as a chord on that note.
+- **Fits:** the heard chord shares two notes with the written one, which forgives a related chord.
+- **Start with the guides row.** The guides play the score exactly, so anything below 1.0 there is the chord reader's own error on this song.
+- Under the table, Flash's song is listed bar by bar as written→heard, so you can see where it wanders.
+
+To check files from an earlier run without rendering again:
+
+```powershell
+faw chords data\experiments\m1c-<date>-<time>\flash_song\00-flash-full-mix.wav --score data\experiments\m1c-<date>-<time> --bars
+```
+
+## First-beat alignment (option)
+
+Every run now measures where Flash's beat sits against the score, searching up to 2 seconds either way, and the report gives that offset with how sure it is. The timing lock that follows only moves the song by up to 80 ms, so a render that starts half a second late was never fixed before.
+
+With `--align-first-beat` (or `FAW_ALIGN_FIRST_BEAT=1`), the song is moved by that offset before the vocal is separated and the timing lock runs, but only when:
+
+- the offset is larger than the timing lock's 80 ms, and
+- it is sure: music repeats every beat, so a shift by one whole beat can score almost as well as the right one. The offset counts as sure when it clearly beats a one-beat shift, or when it beats it and also agrees with the gap between the first sound in the render and the first written note.
+
+When it moves the song, it saves `flash_song/01-flash-full-mix-first-beat.wav`. `--first-beat-max SECONDS` (or `FAW_FIRST_BEAT_MAX_S`) widens or narrows the search. To try it on a render you already have, run `faw m1c --reuse <run folder> --align-first-beat --chord-check`.
+
+## Render check (dettato, experimental)
+
+With `--render-check` (and `--mode experimental`), dettato transcribes the renders back to MIDI after the methods have run, and the report adds a "Render check" table: for every guide render, Flash's song and every cleaned stem, how many of the written notes it played with the right pitch and within 50 ms, the same allowing any octave, the drum hits, and the median timing offset. Setup is in [getting-started-windows.md](getting-started-windows.md#7-dettato-the-render-check-optional-experimental).
+
+How to read it:
+
+- **Start with the guide rows.** The guides play the MIDI master exactly, so whatever they lose is dettato's own error. A Flash or ACE-Step row is only worse than the score by the gap to its guide row.
+- **Pitched notes are pooled.** dettato names instruments roughly (its author reports a quarter of a jazz saxophone's notes landing in the piano track), so the check compares pitches and times and ignores which track a note landed in. A stem that picks up another instrument's notes shows as extra heard notes.
+- **Any octave** forgives octave mistakes, which transcribers often make on bass and distorted guitar.
+- **Performance MIDI:** dettato keeps the recording's timing instead of snapping to a beat, which is what makes the offset column meaningful.
+- **Limits:** pitched notes only on the 88 piano keys; drums only from audio recorded at 40 kHz or more (4-FAW's renders are 48 kHz). dettato's benchmark figures are its author's own.
+
 ## Licences
 
 - **Mel-Band RoFormer:** MIT, as listed in audio.cpp's model licence table (checked 18 Dec 2026), not read from the model's own card. Confirm it before any shared or paid use. audio.cpp itself is Apache 2.0.
 - **HTDemucs:** the code is MIT, but the registry keeps the weights as unclear, so commercial projects skip it and ACE-Step cuts every instrument instead.
+- **dettato:** code and weights Apache-2.0 (its repository and model cards, checked 22 Dec 2026), which allows commercial use. The model cards also list training data: the grouper used MUSDB18 and IRMAS and the drum model used MUSDB18-HQ, which carry non-commercial or research-only terms. 4-FAW uses dettato only to measure renders; its MIDI never goes into the audio, so it doesn't change what you can do with the music. As asked, the registry still keeps it to experimental projects, and the report marks the check as experimental. This is a reading of the licences, not legal advice.
 - **DeFormer:** CC BY-NC 4.0 for its code and checkpoints (its repository's README and its Hugging Face page, checked 19 Dec 2026). Non-commercial means not primarily intended for commercial advantage or money, and the licence says nothing separate about what the model makes, so treat music made with its stems as not for sale. Only experimental projects can use it. This is a reading of the licence, not legal advice.
 - **ACE Music V1 Flash:** unchanged from Milestone 1b. Its Community License asks for a separate written licence for an app whose main purpose is making music; see [flash-engine.md](flash-engine.md).

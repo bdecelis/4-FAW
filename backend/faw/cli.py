@@ -43,10 +43,16 @@ def _flash_problem(flash, methods) -> str | None:
     return None if res.get("ok") else str(res.get("detail") or "ACE Music Flash isn't ready.")
 
 
-ACESTEP_START = """Start ACE-Step's API server with the base model first (README, step 2), in its own folder:
+ACESTEP_START = """Start ACE-Step first: `faw start` starts it for you once its folder is set. By hand, start
+ACE-Step's API server with the base model (README, step 2), in its own folder:
     $env:ACESTEP_CONFIG_PATH="acestep-v15-base"; uv run acestep-api      (Windows PowerShell)
     ACESTEP_CONFIG_PATH=acestep-v15-base uv run acestep-api              (Linux)
 Leave it running, then run this again. `faw check` shows whether 4-FAW can reach it."""
+
+
+ACESTEP_CPP_START = """Start acestep.cpp's server first: `faw start` starts it, or by hand, in the acestep.cpp folder:
+    .\\ace-server.exe --models models --port 8085      (Windows PowerShell)
+Leave it running, then run this again. `faw native check` shows what is in place."""
 
 
 def _acestep_problem(runner, opts) -> str | None:
@@ -58,7 +64,8 @@ def _acestep_problem(runner, opts) -> str | None:
     if res.get("ok"):
         return None
     detail = str(res.get("detail") or "ACE-Step isn't ready.").rstrip(".")
-    return f"{detail}.\nThis run uses ACE-Step for {'; '.join(uses)}.\n{ACESTEP_START}"
+    how = ACESTEP_CPP_START if getattr(runner.model, "ENGINE", "") == "cpp" else ACESTEP_START
+    return f"{detail}.\nThis run uses ACE-Step for {'; '.join(uses)}.\n{how}"
 
 
 def _run_experiment(runner, opts) -> int:
@@ -170,6 +177,10 @@ def main(argv: list[str] | None = None) -> int:
     mc.add_argument("--mode", default="commercial", choices=["commercial", "experimental"])
     mc.add_argument("--stem-separator", choices=["htdemucs", "htdemucs_6stems", "deformer"], help="Which separator cuts the instruments (default: FAW_STEM_SEPARATOR_FAMILY); deformer needs --mode experimental")
     mc.add_argument("--release-flash", action="store_true", help="Stop the Flash service after its render, to free GPU memory")
+    mc.add_argument("--render-check", action="store_true", help="Transcribe the renders with dettato and compare them with the MIDI master (needs --mode experimental)")
+    mc.add_argument("--chord-check", action="store_true", help="Compare the chord heard in each bar of each render with the score's chord (default: FAW_CHORD_CHECK)")
+    mc.add_argument("--align-first-beat", action="store_true", help="Move Flash's song so its first beat meets the score's, when the offset is clear (default: FAW_ALIGN_FIRST_BEAT)")
+    mc.add_argument("--first-beat-max", type=float, metavar="SECONDS", help="Widest first-beat move to search (default: FAW_FIRST_BEAT_MAX_S, 2 s)")
 
     sp = sub.add_parser("separate", help="Split an audio file with the audio.cpp separator (vocals, or stems with --stems)")
     sp.add_argument("audio")
@@ -207,6 +218,37 @@ def main(argv: list[str] | None = None) -> int:
     dd.add_argument("--checkpoint", default="deformer_m.pt", help="Which checkpoint (default: deformer_m.pt, the best in DeFormer's own tables)")
     dd.add_argument("--dry-run", action="store_true")
     dsub.add_parser("check", help="Show whether DeFormer is ready")
+
+    dtp = sub.add_parser("dettato", help="Set up dettato, the experimental audio-to-MIDI render check")
+    dtsub = dtp.add_subparsers(dest="dettato_cmd", required=True)
+    dts = dtsub.add_parser("setup", help="Make dettato's Python environment and install PyTorch and dettato")
+    dts.add_argument("--python", help="A Python 3.12 or newer to build the environment with (default: uv, else the newest found)")
+    dts.add_argument("--torch-index-url", help="Install PyTorch from this index instead")
+    dts.add_argument("--cpu", action="store_true", help="Install the CPU build of PyTorch (works, slowly)")
+    dts.add_argument("--no-uv", action="store_true", help="Don't use uv even if it is installed")
+    dts.add_argument("--dry-run", action="store_true", help="Show the commands without running them")
+    dtd = dtsub.add_parser("download", help="Download dettato's four models from Hugging Face")
+    dtd.add_argument("--dry-run", action="store_true")
+    dtsub.add_parser("check", help="Show whether dettato is ready")
+    dtt = dtsub.add_parser("transcribe", help="Transcribe audio files to MIDI note lists (JSON), to try dettato on its own")
+    dtt.add_argument("audio", nargs="+")
+    dtt.add_argument("--out", help="Write the JSON here instead of printing it")
+
+    ch = sub.add_parser("chords", help="Compare the chord heard in each bar of audio files with a run's score (no model needed)")
+    ch.add_argument("audio", nargs="+", help="WAV files, e.g. flash_song/00-flash-full-mix.wav from a run folder")
+    ch.add_argument("--score", required=True, metavar="RUN_FOLDER_OR_SONG_JSON", help="A Milestone 1c run folder, or its score/song.json")
+    ch.add_argument("--bars", action="store_true", help="Also list each bar: written chord and heard chord")
+    ch.add_argument("--json", action="store_true", help="Print the full result as JSON")
+
+    nv = sub.add_parser("native", help="acemusic.cpp and acestep.cpp, the C++ Flash and ACE-Step: download their models, check them")
+    nvsub = nv.add_subparsers(dest="native_cmd", required=True)
+    nvm = nvsub.add_parser("models", help="Download the GGUF models for acemusic.cpp (Flash) or acestep.cpp (ACE-Step)")
+    nvm.add_argument("which", choices=["acemusic", "acestep", "both"])
+    nvm.add_argument("--accept-licence", "--accept-license", action="store_true", dest="accept_licence", help="You accept the ACE Music v1 Flash Community License (for acemusic)")
+    nvm.add_argument("--lm", choices=["4B", "1.7B", "0.6B"], default="4B", help="acestep.cpp's language model size (default 4B; smaller fits less memory)")
+    nvm.add_argument("--no-turbo", action="store_true", help="Skip acestep.cpp's turbo DiT (4-FAW renders with the base DiT)")
+    nvm.add_argument("--dry-run", action="store_true")
+    nvsub.add_parser("check", help="Show whether acemusic.cpp and acestep.cpp are in place")
 
     st = sub.add_parser("start", help="Start what a real run needs (ACE-Step, Ollama, the Flash service if used) and wait until it answers")
     st.add_argument("--wait", type=float, default=900, help="Longest wait in seconds (default 900)")
@@ -289,6 +331,82 @@ def main(argv: list[str] | None = None) -> int:
         res = deformer.DeformerSeparator.from_settings(settings).check()
         print(json.dumps(res, indent=2))
         return 0 if res["ok"] else 1
+
+    if args.cmd == "dettato":
+        from . import dettato
+
+        if args.dettato_cmd == "setup":
+            return dettato.setup(settings, python=args.python, torch_index=args.torch_index_url, cpu=args.cpu, no_uv=args.no_uv, dry_run=args.dry_run)
+        if args.dettato_cmd == "download":
+            return dettato.download(settings, dry_run=args.dry_run)
+        tr = dettato.DettatoTranscriber.from_settings(settings)
+        if args.dettato_cmd == "check":
+            res = tr.check()
+            print(json.dumps(res, indent=2))
+            return 0 if res.get("ok") else 1
+        from pathlib import Path
+
+        try:
+            got = tr.transcribe([Path(a).resolve() for a in args.audio])
+        except dettato.DettatoError as e:
+            print(e)
+            return 1
+        text = json.dumps(got, indent=2)
+        if args.out:
+            Path(args.out).write_text(text, encoding="utf-8")
+            print(f"Wrote {args.out}")
+        else:
+            print(text)
+        return 0
+
+    if args.cmd == "chords":
+        from pathlib import Path
+
+        from . import analysis
+        from . import audio as au
+        from .project_store import Grid
+        from .score import Key, SongScore
+
+        src = Path(args.score)
+        if src.is_dir():
+            src = src / "score" / "song.json"
+        if not src.is_file():
+            print(f"No score at {src}. Give a Milestone 1c run folder or its score/song.json.")
+            return 1
+        score = SongScore.model_validate_json(src.read_text(encoding="utf-8"))
+        grid = Grid(bpm=score.bpm, beats_per_bar=score.beats_per_bar, bars=score.bars, sample_rate=48000, key=score.key)
+        results = {}
+        for a in args.audio:
+            x = au.fit_length(au.read_audio(a, grid.sample_rate), grid.length)
+            results[a] = analysis.chord_check(x, grid.sample_rate, grid, score.chords, Key(score.key).scale)
+        if args.json:
+            print(json.dumps(results, indent=2))
+            return 0
+        print(f"Score: {score.key}, {score.bpm} BPM, {score.bars} bars")
+        for a, r in results.items():
+            print(f"{a}: chord {r['chord_match']}, root {r['root_match']}, fits {r['fits']} ({r['bars_compared']} of {r['bars']} bars compared)")
+            if args.bars:
+                print("    " + " | ".join(f"{b['bar']}: {b['written']}->{b['heard']}" for b in r["per_bar"]))
+        return 0
+
+    if args.cmd == "native":
+        from . import native
+
+        if args.native_cmd == "check":
+            res = native.check(settings)
+            if settings.backend != "real":
+                res["note"] = "FAW_BACKEND isn't 'real', so runs use the test synthesiser; set it to real to use these."
+            print(json.dumps(res, indent=2))
+            return 0 if all(v["ok"] for k, v in res.items() if k != "note") else 1
+        code = 0
+        if args.which in ("acemusic", "both"):
+            if not args.accept_licence and not args.dry_run:
+                print("The Flash weights are under the ACE Music v1 Flash Community License. Read it, then run this again with --accept-licence.")
+                return 1
+            code |= native.download_acemusic(settings, dry_run=args.dry_run)
+        if args.which in ("acestep", "both"):
+            code |= native.download_acestep(settings, lm=args.lm, turbo=not args.no_turbo, dry_run=args.dry_run)
+        return code
 
     if args.cmd in ("start", "stop", "status", "run", "settings"):
         from . import launcher
@@ -389,6 +507,18 @@ def main(argv: list[str] | None = None) -> int:
                 print("DeFormer is non-commercial (CC BY-NC 4.0), so it only runs in experimental projects: add --mode experimental. Music made with its stems is not for sale.")
                 return 2
             settings = replace(settings, stem_separator_family=args.stem_separator)
+        render_check = args.render_check or settings.render_check.strip().lower() == "dettato"
+        if args.render_check and args.mode != "experimental":
+            print("The dettato render check is experimental, so it only runs in experimental projects: add --mode experimental.")
+            return 2
+        transcriber = None
+        if render_check:
+            from .dettato import DettatoTranscriber
+
+            transcriber = DettatoTranscriber.from_settings(settings)
+            if not transcriber.python.is_file():
+                print("dettato isn't set up, so the render check is skipped (faw dettato setup, then faw dettato download).")
+                transcriber = None
         runner = M1cRunner(
             ProjectStore(settings.data_dir),
             get_music_model(settings),
@@ -397,6 +527,7 @@ def main(argv: list[str] | None = None) -> int:
             Registry.load(),
             settings.data_dir / "experiments",
             separators=get_separators(settings),
+            transcriber=transcriber,
             fluidsynth=settings.fluidsynth,
             soundfont=settings.soundfont,
         )
@@ -414,6 +545,10 @@ def main(argv: list[str] | None = None) -> int:
             lyrics=Path(args.lyrics_file).read_text(encoding="utf-8") if args.lyrics_file else M1C_LYRICS,
             midi=midi,
             flash_wav=flash_wav,
+            render_check=render_check,
+            chord_check=args.chord_check or settings.chord_check,
+            align_first_beat=args.align_first_beat or settings.align_first_beat,
+            first_beat_max_s=args.first_beat_max if args.first_beat_max is not None else settings.first_beat_max_s,
             bpm=args.bpm,
             key=args.key,
             base_seed=args.seed,

@@ -68,6 +68,11 @@ def _flash_home() -> Path:
     return Path(home).resolve() if home else Path(_env("DATA_DIR", "./data")).resolve() / "flash"
 
 
+def _dettato_home() -> Path:
+    home = _env("DETTATO_HOME", "")
+    return Path(home).resolve() if home else Path(_env("DATA_DIR", "./data")).resolve() / "dettato"
+
+
 def _deformer_home() -> Path:
     home = _env("DEFORMER_HOME", "")
     return Path(home).resolve() if home else Path(_env("DATA_DIR", "./data")).resolve() / "deformer"
@@ -94,6 +99,16 @@ class Settings:
     acestep_dir: str = field(default_factory=lambda: _env("ACESTEP_DIR", ""))
     acestep_start: str = field(default_factory=lambda: _env("ACESTEP_START", "uv run acestep-api"))
     acestep_config: str = field(default_factory=lambda: _env("ACESTEP_CONFIG", "acestep-v15-base"))
+    # ACE-Step in C++ (acestep.cpp's ace-server, no Python). "auto" uses it once
+    # FAW_ACESTEP_CPP_DIR holds ace-server and its models, else the Python server above;
+    # "cpp" or "python" picks one. If the C++ server fails, the Python one is tried.
+    acestep_engine: str = field(default_factory=lambda: _env("ACESTEP_ENGINE", "auto"))
+    acestep_cpp_dir: str = field(default_factory=lambda: _env("ACESTEP_CPP_DIR", ""))
+    acestep_cpp_models: str = field(default_factory=lambda: _env("ACESTEP_CPP_MODELS", ""))
+    acestep_cpp_url: str = field(default_factory=lambda: _env("ACESTEP_CPP_URL", "http://127.0.0.1:8085"))
+    # GGUF names (without .gguf) of the DiT models: base runs lego, extract and complete.
+    acestep_cpp_base: str = field(default_factory=lambda: _env("ACESTEP_CPP_BASE", "acestep-v15-base-Q8_0"))
+    acestep_cpp_turbo: str = field(default_factory=lambda: _env("ACESTEP_CPP_TURBO", "acestep-v15-turbo-Q8_0"))
 
     # Local language model for the arrangement planner.
     # provider "ollama" uses Ollama's native chat API (unloads the model after each call);
@@ -110,6 +125,13 @@ class Settings:
     # `faw flash setup` makes (no ACE Music app, no service); "service" talks to the
     # service above; "auto" uses the built-in engine once it is set up, else the service.
     flash_engine: str = field(default_factory=lambda: _env("FLASH_ENGINE", "auto"))
+    # ACE Music Flash in C++ (acemusic.cpp, no Python): the folder holding
+    # acemusic-generate(.exe), and its GGUF models (empty: that folder's models/).
+    # FAW_FLASH_ENGINE=auto uses it first once both are there.
+    acemusic_dir: str = field(default_factory=lambda: _env("ACEMUSIC_DIR", ""))
+    acemusic_models: str = field(default_factory=lambda: _env("ACEMUSIC_MODELS", ""))
+    # ACEMUSIC_DEVICE for the program, e.g. Vulkan0 or cpu (empty: its own choice, CUDA first).
+    acemusic_device: str = field(default_factory=lambda: _env("ACEMUSIC_DEVICE", ""))
     # The built-in engine's home: its Python environment (venv/) and models (models/).
     flash_home: Path = field(default_factory=lambda: _flash_home())
     # The Python of the Flash environment; empty means flash_home/venv.
@@ -151,7 +173,31 @@ class Settings:
     deformer_checkpoint: str = field(default_factory=lambda: _env("DEFORMER_CHECKPOINT", ""))
     deformer_device: str = field(default_factory=lambda: _env("DEFORMER_DEVICE", "cuda"))
 
+    # dettato (experimental): transcribes renders back to MIDI so Milestone 1c can say how
+    # closely each one followed the MIDI master. Its own environment (dettato_home/venv,
+    # or dettato_python for one you already have) and weights (dettato_home/weights).
+    dettato_home: Path = field(default_factory=lambda: _dettato_home())
+    dettato_python: str = field(default_factory=lambda: _env("DETTATO_PYTHON", ""))
+    dettato_device: str = field(default_factory=lambda: _env("DETTATO_DEVICE", "cuda"))
+    # "dettato" turns the render check on for every Milestone 1c run (experimental projects).
+    render_check: str = field(default_factory=lambda: _env("RENDER_CHECK", ""))
+    # Milestone 1c options (1/yes/true/on to switch on): the chord heard in each bar
+    # against the score, and moving Flash's song so its first beat meets the score's.
+    chord_check: bool = field(default_factory=lambda: _env("CHORD_CHECK", "").strip().lower() in ("1", "yes", "true", "on"))
+    align_first_beat: bool = field(default_factory=lambda: _env("ALIGN_FIRST_BEAT", "").strip().lower() in ("1", "yes", "true", "on"))
+    first_beat_max_s: float = field(default_factory=lambda: float(_env("FIRST_BEAT_MAX_S", "2.0")))
+
     sample_rate: int = 48000
+
+    def acemusic_models_path(self) -> Path:
+        if self.acemusic_models:
+            return Path(self.acemusic_models)
+        return Path(self.acemusic_dir) / "models" if self.acemusic_dir else self.data_dir / "acemusic" / "models"
+
+    def acestep_cpp_models_path(self) -> Path:
+        if self.acestep_cpp_models:
+            return Path(self.acestep_cpp_models)
+        return Path(self.acestep_cpp_dir) / "models" if self.acestep_cpp_dir else self.data_dir / "acestep-cpp" / "models"
 
     def flash_python_path(self) -> Path:
         if self.flash_python:
@@ -164,6 +210,12 @@ class Settings:
 
     def deformer_python_path(self) -> Path:
         venv = self.deformer_home / "venv"
+        return venv / "Scripts" / "python.exe" if os.name == "nt" else venv / "bin" / "python"
+
+    def dettato_python_path(self) -> Path:
+        if self.dettato_python:
+            return Path(self.dettato_python)
+        venv = self.dettato_home / "venv"
         return venv / "Scripts" / "python.exe" if os.name == "nt" else venv / "bin" / "python"
 
     def deformer_checkpoint_path(self) -> Path:

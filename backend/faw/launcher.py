@@ -80,12 +80,9 @@ def _http_ok(url: str) -> Callable[[], dict[str, Any]]:
     return check
 
 
-def services(settings: Settings) -> list[Service]:
-    """What a real run needs, and how to start each one."""
+def _acestep_python_service(settings: Settings) -> Service:
+    """ACE-Step's own Python API server (uv run acestep-api in FAW_ACESTEP_DIR)."""
     from .models.acestep_api import AceStepModel
-    from .models.flash_api import get_flash_model
-
-    out: list[Service] = []
 
     ace = AceStepModel(settings)
     ace_dir = Path(settings.acestep_dir) if settings.acestep_dir else None
@@ -100,17 +97,57 @@ def services(settings: Settings) -> list[Service]:
     elif cmd and shutil.which(cmd[0]) is None:
         hint = f"{cmd[0]!r} isn't on the PATH, so ACE-Step can't be started. Install uv (see README, step 2) or set FAW_ACESTEP_START."
         cmd = None
-    out.append(
-        Service(
-            "ACE-Step",
-            f"music model API at {settings.acestep_url}",
-            ace.check,
-            cmd=cmd,
-            cwd=ace_dir,
-            env={"ACESTEP_CONFIG_PATH": settings.acestep_config},
-            hint=hint,
-        )
+    return Service(
+        "ACE-Step",
+        f"music model API at {settings.acestep_url}",
+        ace.check,
+        cmd=cmd,
+        cwd=ace_dir,
+        env={"ACESTEP_CONFIG_PATH": settings.acestep_config},
+        hint=hint,
     )
+
+
+def _acestep_cpp_service(settings: Settings) -> Service:
+    """acestep.cpp's ace-server, on the port in FAW_ACESTEP_CPP_URL."""
+    from urllib.parse import urlparse
+
+    from .models.acestep_cpp import AceStepCppModel, exe_path, missing_models
+
+    exe = exe_path(settings)
+    url = urlparse(settings.acestep_cpp_url)
+    cmd = None
+    hint = ""
+    miss = missing_models(settings)
+    if exe is None:
+        hint = 'Set the acestep.cpp folder once: faw settings set ACESTEP_CPP_DIR "C:\\path\\to\\acestep.cpp" (see docs/getting-started-windows.md).'
+    elif miss:
+        hint = f"acestep.cpp's models are missing ({', '.join(miss)}): run `faw native models acestep`."
+    else:
+        cmd = [str(exe), "--models", str(settings.acestep_cpp_models_path()), "--host", url.hostname or "127.0.0.1", "--port", str(url.port or 8085)]
+    return Service(
+        "ACE-Step",
+        f"music model (acestep.cpp's ace-server) at {settings.acestep_cpp_url}",
+        AceStepCppModel(settings).check,
+        cmd=cmd,
+        cwd=exe.parent if exe else None,
+        hint=hint,
+    )
+
+
+def services(settings: Settings) -> list[Service]:
+    """What a real run needs, and how to start each one."""
+    from .models.flash_api import get_flash_model
+
+    from .models import acestep_cpp
+
+    out: list[Service] = []
+
+    engine = (settings.acestep_engine or "auto").strip().lower()
+    if engine == "cpp" or (engine == "auto" and acestep_cpp.cpp_ready(settings)):
+        out.append(_acestep_cpp_service(settings))
+    else:
+        out.append(_acestep_python_service(settings))
 
     if settings.llm_provider == "ollama":
         ollama = shutil.which("ollama")
@@ -126,7 +163,9 @@ def services(settings: Settings) -> list[Service]:
         )
 
     flash = get_flash_model(settings)
-    if getattr(flash, "ENGINE", "") == "builtin":
+    if getattr(flash, "ENGINE", "") == "cpp":
+        out.append(Service("ACE Music Flash", "acemusic.cpp: runs inside each render, nothing to start now", flash.check))
+    elif getattr(flash, "ENGINE", "") == "builtin":
         out.append(Service("ACE Music Flash", "built-in engine: starts inside each render, nothing to start now", lambda: {"ok": True}))
     elif getattr(flash, "ENGINE", "") == "service":
         acemusic = shutil.which("acemusic")

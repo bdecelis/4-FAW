@@ -245,6 +245,9 @@ Settings come from environment variables, then from `faw.env` next to this READM
 | `FAW_DETTATO_PYTHON` | empty | Use another environment's Python for dettato |
 | `FAW_DETTATO_DEVICE` | `cuda` | `cuda` or `cpu` |
 | `FAW_RENDER_CHECK` | empty | `dettato` runs the render check in every experimental Milestone 1c run |
+| `FAW_CHORD_CHECK` | off | `1` adds the per-bar chord check to every Milestone 1c report |
+| `FAW_ALIGN_FIRST_BEAT` | off | `1` moves Flash's song so its first beat meets the score's, when the offset is clear |
+| `FAW_FIRST_BEAT_MAX_S` | `2.0` | The widest first-beat move searched, in seconds |
 | `FAW_ACESTEP_DIR` | empty | The ACE-Step 1.5 folder, so `faw start` can start its server |
 | `FAW_ACESTEP_START` | `uv run acestep-api` | The command `faw start` runs there |
 | `FAW_ACESTEP_CONFIG` | `acestep-v15-base` | The model ACE-Step loads (its `ACESTEP_CONFIG_PATH`) |

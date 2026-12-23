@@ -109,22 +109,21 @@ def _frame_time(i: np.ndarray | int, sr: int) -> np.ndarray | float:
     return (np.asarray(i) * HOP + N_FFT // 2 + HOP // 2) / sr
 
 
-def estimate_lag(x: np.ndarray, sr: int, times: list[float], *, max_shift: float = 0.08, window: tuple[float, float] | None = None) -> tuple[float, float]:
-    """(lag in seconds, confidence) that best lines the stem's onsets up with `times`.
-    A positive lag means the stem plays late. Confidence is the peak's height over the
-    average of the other shifts (1 means no preference)."""
+def lag_scores(x: np.ndarray, sr: int, times: list[float], *, max_shift: float = 0.08, window: tuple[float, float] | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """(lags in seconds, score per lag): how well the stem's onsets line up with `times`
+    when the stem is moved by each lag. A positive lag means the stem plays late."""
     flux = _flux(x)
     fps = sr / HOP
     t = _frame_time(np.arange(len(flux)), sr)
     lo, hi = window if window else (0.0, t[-1] if len(t) else 0.0)
     sel = (t >= lo) & (t < hi)
     if sel.sum() < 8:
-        return 0.0, 1.0
+        return np.zeros(1), np.zeros(1)
     f = flux - np.median(flux[sel])
     f = np.maximum(f, 0)
     f[~sel] = 0
     if not f.any():
-        return 0.0, 1.0
+        return np.zeros(1), np.zeros(1)
     target = np.zeros_like(f)
     for tt in times:
         if lo <= tt < hi:
@@ -132,22 +131,107 @@ def estimate_lag(x: np.ndarray, sr: int, times: list[float], *, max_shift: float
             if 0 <= k < len(target):
                 target[k] = 1.0
     if not target.any():
-        return 0.0, 1.0
+        return np.zeros(1), np.zeros(1)
     # Smooth the target a little (about 8 ms) so near misses still count.
     ker = np.exp(-0.5 * (np.arange(-4, 5) / 1.5) ** 2)
     target = np.convolve(target, ker, mode="same")
-    m = int(round(max_shift * fps))
-    scores = []
-    for lag in range(-m, m + 1):
+    m = min(int(round(max_shift * fps)), len(f) - 1)
+    scores = np.empty(2 * m + 1)
+    for i, lag in enumerate(range(-m, m + 1)):
         if lag >= 0:
-            scores.append(float(np.dot(f[lag:], target[: len(target) - lag])))
+            scores[i] = float(np.dot(f[lag:], target[: len(target) - lag]))
         else:
-            scores.append(float(np.dot(f[:lag], target[-lag:])))
-    scores_a = np.array(scores)
-    best = int(np.argmax(scores_a))
-    rest = np.delete(scores_a, best)
-    conf = float(scores_a[best] / (rest.mean() + 1e-9)) if len(rest) else 1.0
-    return (best - m) / fps, conf
+            scores[i] = float(np.dot(f[:lag], target[-lag:]))
+    return np.arange(-m, m + 1) / fps, scores
+
+
+def estimate_lag(x: np.ndarray, sr: int, times: list[float], *, max_shift: float = 0.08, window: tuple[float, float] | None = None) -> tuple[float, float]:
+    """(lag in seconds, confidence) that best lines the stem's onsets up with `times`.
+    A positive lag means the stem plays late. Confidence is the peak's height over the
+    average of the other shifts (1 means no preference)."""
+    lags, scores = lag_scores(x, sr, times, max_shift=max_shift, window=window)
+    if len(scores) < 2 or not scores.any():
+        return 0.0, 1.0
+    best = int(np.argmax(scores))
+    rest = np.delete(scores, best)
+    conf = float(scores[best] / (rest.mean() + 1e-9)) if len(rest) else 1.0
+    return float(lags[best]), conf
+
+
+def first_beat_offset(
+    x: np.ndarray,
+    sr: int,
+    times: list[float],
+    *,
+    beat_s: float,
+    max_shift: float = 2.0,
+    min_conf: float = 1.15,
+    min_margin: float = 1.1,
+) -> dict[str, Any]:
+    """Where the song's beat sits against the written note starts, searched over a wide
+    range (seconds, not milliseconds), for a render that starts late or early.
+
+    Music repeats every beat, so a shift by a whole beat can look almost as good as the
+    right one: `margin` is the best score over the best score at least half a beat away.
+    The offset counts as `sure` when it beats those clearly, or when it beats them at all
+    and agrees (within a quarter beat) with the gap between the first onset heard and the
+    first written note, a second, independent view of a late or early start."""
+    lags, scores = lag_scores(x, sr, times, max_shift=max_shift)
+    out: dict[str, Any] = {"offset_ms": 0.0, "confidence": 1.0, "margin": None, "sure": False, "max_shift_s": max_shift}
+    out["first_onset_s"] = first_sound(x, sr)
+    out["first_written_s"] = round(float(min(times)), 3) if times else None
+    if len(scores) < 2 or not scores.any():
+        return out
+    best = int(np.argmax(scores))
+    rest = np.delete(scores, best)
+    conf = float(scores[best] / (rest.mean() + 1e-9))
+    far = np.abs(lags - lags[best]) >= beat_s / 2
+    rival = float(scores[far].max()) if far.any() else 0.0
+    margin = float(scores[best] / (rival + 1e-9)) if rival > 0 else None
+    lag = float(lags[best])
+    agrees = None
+    if out["first_onset_s"] is not None and out["first_written_s"] is not None:
+        agrees = abs((out["first_onset_s"] - out["first_written_s"]) - lag) <= beat_s / 4
+    clear = margin is None or margin >= min_margin
+    ahead = margin is None or margin > 1.0
+    out.update(
+        offset_ms=round(lag * 1000, 1),
+        confidence=round(conf, 2),
+        margin=None if margin is None else round(margin, 3),
+        agrees_with_first_onset=agrees,
+        sure=bool(conf >= min_conf and (clear or (ahead and bool(agrees)))),
+    )
+    return out
+
+
+def first_sound(x: np.ndarray, sr: int, *, below_peak_db: float = 30.0, frame_s: float = 0.005) -> float | None:
+    """When the audio first rises within below_peak_db of its loudest 5 ms, in seconds.
+    Plainer than onset picking, which can miss a note right at the start."""
+    m = au.to_stereo(x).mean(axis=1)
+    f = max(1, int(frame_s * sr))
+    n = len(m) // f
+    if n == 0:
+        return None
+    rms = np.sqrt((m[: n * f].reshape(n, f) ** 2).mean(axis=1))
+    peak = float(rms.max())
+    if peak <= 0:
+        return None
+    k = int(np.argmax(rms >= peak * 10 ** (-below_peak_db / 20)))
+    return round(k * frame_s, 3)
+
+
+def align_first_beat(
+    x: np.ndarray, sr: int, times: list[float], *, beat_s: float, max_shift: float = 2.0, min_shift: float = 0.08
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Move the whole song by the first-beat offset when it is sure and larger than
+    min_shift (smaller offsets are left to the timing lock that follows)."""
+    rep = first_beat_offset(x, sr, times, beat_s=beat_s, max_shift=max_shift)
+    lag = rep["offset_ms"] / 1000
+    rep["applied"] = bool(rep["sure"] and abs(lag) >= min_shift)
+    if not rep["applied"]:
+        rep["why_not"] = "not sure of the offset" if not rep["sure"] else f"under {min_shift * 1000:.0f} ms, left to the timing lock"
+        return au.to_stereo(x), rep
+    return _shift(au.to_stereo(x), int(round(lag * sr))), rep
 
 
 def _shift(x: np.ndarray, samples: int) -> np.ndarray:

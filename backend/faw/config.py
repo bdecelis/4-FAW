@@ -181,6 +181,11 @@ class Settings:
     dettato_device: str = field(default_factory=lambda: _env("DETTATO_DEVICE", "cuda"))
     # "dettato" turns the render check on for every Milestone 1c run (experimental projects).
     render_check: str = field(default_factory=lambda: _env("RENDER_CHECK", ""))
+    # Milestone 1c options (1/yes/true/on to switch on): the chord heard in each bar
+    # against the score, and moving Flash's song so its first beat meets the score's.
+    chord_check: bool = field(default_factory=lambda: _env("CHORD_CHECK", "").strip().lower() in ("1", "yes", "true", "on"))
+    align_first_beat: bool = field(default_factory=lambda: _env("ALIGN_FIRST_BEAT", "").strip().lower() in ("1", "yes", "true", "on"))
+    first_beat_max_s: float = field(default_factory=lambda: float(_env("FIRST_BEAT_MAX_S", "2.0")))
 
     sample_rate: int = 48000
 

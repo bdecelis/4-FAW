@@ -182,7 +182,10 @@ faw m1c
 ```powershell
 faw run m1c --lyrics-file my-lyrics.txt --key "E minor" --bpm 96
 faw run m1c --mode experimental --stem-separator deformer
+faw run m1c --chord-check --align-first-beat
 ```
+
+`--chord-check` and `--align-first-beat` are options described in [milestone-1c.md](milestone-1c.md#chord-check-option). To have every run use them, save them once: `faw settings set CHORD_CHECK 1` and `faw settings set ALIGN_FIRST_BEAT 1`. Neither needs anything installed.
 
 Other commands:
 

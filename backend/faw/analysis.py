@@ -341,3 +341,91 @@ def basic_pitch_f1(x: np.ndarray, sr: int, notes: list[tuple[float, float, int]]
                 break
     prec, rec = hits / len(est), hits / len(notes)
     return round(2 * prec * rec / (prec + rec), 3) if hits else 0.0
+
+
+# -- Chord check: the chord heard in each bar against the score's chord -------------------
+#
+# Each bar's chromagram is matched against the 24 major and minor triads (cosine
+# similarity), with a small bonus for triads that sit in the song's key so that unclear
+# bars lean towards the key, and bars with little pitched energy count as no chord. The
+# method is the usual chord-template one, as in Google Creative Lab's GemJam skills
+# (Apache 2.0); this is our own code. It needs no model, so it is rough: a lone bass line
+# reads as a triad on its note, which is why the root match is reported beside the chord.
+
+_TRIADS = [(root, q, frozenset((root + i) % 12 for i in iv)) for root in range(12) for q, iv in (("maj", (0, 4, 7)), ("min", (0, 3, 7)))]
+KEY_PRIOR = 0.08
+
+
+def chord_label(chord: tuple[int, str] | None) -> str:
+    if chord is None:
+        return "N.C."
+    return _PC_NAMES[chord[0]] + ("m" if chord[1] == "min" else "")
+
+
+def match_chord(vec: np.ndarray, key_pcs: set[int] | tuple[int, ...] | None = None, prior: float = KEY_PRIOR) -> tuple[int, str] | None:
+    """The major or minor triad that best fits a 12-bin pitch-class vector."""
+    v = np.asarray(vec, dtype=np.float64)
+    norm = float(np.sqrt((v * v).sum()))
+    if norm <= 0:
+        return None
+    v = v / norm
+    inkey = set(key_pcs or ())
+    best, best_score = None, -np.inf
+    for root, q, pcs in _TRIADS:
+        score = float(sum(v[p] for p in pcs)) / np.sqrt(3) + (prior if inkey and pcs <= inkey else 0.0)
+        if score > best_score:
+            best, best_score = (root, q), score
+    return best
+
+
+def heard_chords(x: np.ndarray, sr: int, grid: Grid, key_pcs: set[int] | tuple[int, ...] | None = None, *, min_rel_energy: float = 0.1) -> list[tuple[int, str] | None]:
+    """The chord heard in each bar of the grid (None where the bar is nearly silent)."""
+    c, fps = chroma(x, sr)
+    if len(c) == 0:
+        return [None] * grid.bars
+    centres = (np.arange(len(c)) * CHROMA_HOP + CHROMA_FFT / 2) / (CHROMA_SR if sr > CHROMA_SR else sr)
+    spb = grid.seconds_per_bar
+    vecs = []
+    for b in range(grid.bars):
+        sel = (centres >= b * spb) & (centres < (b + 1) * spb)
+        vecs.append(c[sel].sum(axis=0) if sel.any() else np.zeros(12, np.float32))
+    energy = np.array([float(v.sum()) for v in vecs])
+    floor = min_rel_energy * float(np.median(energy[energy > 0])) if (energy > 0).any() else np.inf
+    return [match_chord(v, key_pcs) if e > 0 and e >= floor else None for v, e in zip(vecs, energy)]
+
+
+def _written(symbol: str) -> tuple[int, str | None, set[int]] | None:
+    """(root, 'maj'/'min' or None for power and suspended chords, pitch classes)."""
+    from .score import parse_chord
+
+    try:
+        root, iv = parse_chord(symbol)
+    except ValueError:
+        return None
+    q = "min" if 3 in iv and 4 not in iv else "maj" if 4 in iv else None
+    return root, q, {(root + i) % 12 for i in iv}
+
+
+def chord_check(x: np.ndarray, sr: int, grid: Grid, chords: list[str], key_pcs: set[int] | tuple[int, ...] | None = None) -> dict[str, Any]:
+    """How often the chord heard in each bar is the score's chord for that bar.
+
+    - chord_match: same root, and same major or minor where the score's chord has a third
+      (a power chord such as C5 matches on its root).
+    - root_match: same root, whatever the quality.
+    - fits: the heard triad shares at least two notes with the written chord.
+    Bars with no written chord or nothing heard are left out of the shares."""
+    heard = heard_chords(x, sr, grid, key_pcs)
+    per_bar, n, chord_ok, root_ok, fits = [], 0, 0, 0, 0
+    for b, h in enumerate(heard):
+        w = _written(chords[b]) if b < len(chords) else None
+        per_bar.append({"bar": b + 1, "written": chords[b] if b < len(chords) else None, "heard": chord_label(h)})
+        if w is None or h is None:
+            continue
+        n += 1
+        root, q, pcs = w
+        hpcs = next(p for r, hq, p in _TRIADS if r == h[0] and hq == h[1])
+        root_ok += h[0] == root
+        chord_ok += h[0] == root and (q is None or q == h[1])
+        fits += len(hpcs & pcs) >= 2
+    share = (lambda k: round(k / n, 3) if n else None)
+    return {"bars": len(heard), "bars_compared": n, "chord_match": share(chord_ok), "root_match": share(root_ok), "fits": share(fits), "per_bar": per_bar}

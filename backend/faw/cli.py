@@ -178,6 +178,9 @@ def main(argv: list[str] | None = None) -> int:
     mc.add_argument("--stem-separator", choices=["htdemucs", "htdemucs_6stems", "deformer"], help="Which separator cuts the instruments (default: FAW_STEM_SEPARATOR_FAMILY); deformer needs --mode experimental")
     mc.add_argument("--release-flash", action="store_true", help="Stop the Flash service after its render, to free GPU memory")
     mc.add_argument("--render-check", action="store_true", help="Transcribe the renders with dettato and compare them with the MIDI master (needs --mode experimental)")
+    mc.add_argument("--chord-check", action="store_true", help="Compare the chord heard in each bar of each render with the score's chord (default: FAW_CHORD_CHECK)")
+    mc.add_argument("--align-first-beat", action="store_true", help="Move Flash's song so its first beat meets the score's, when the offset is clear (default: FAW_ALIGN_FIRST_BEAT)")
+    mc.add_argument("--first-beat-max", type=float, metavar="SECONDS", help="Widest first-beat move to search (default: FAW_FIRST_BEAT_MAX_S, 2 s)")
 
     sp = sub.add_parser("separate", help="Split an audio file with the audio.cpp separator (vocals, or stems with --stems)")
     sp.add_argument("audio")
@@ -230,6 +233,12 @@ def main(argv: list[str] | None = None) -> int:
     dtt = dtsub.add_parser("transcribe", help="Transcribe audio files to MIDI note lists (JSON), to try dettato on its own")
     dtt.add_argument("audio", nargs="+")
     dtt.add_argument("--out", help="Write the JSON here instead of printing it")
+
+    ch = sub.add_parser("chords", help="Compare the chord heard in each bar of audio files with a run's score (no model needed)")
+    ch.add_argument("audio", nargs="+", help="WAV files, e.g. flash_song/00-flash-full-mix.wav from a run folder")
+    ch.add_argument("--score", required=True, metavar="RUN_FOLDER_OR_SONG_JSON", help="A Milestone 1c run folder, or its score/song.json")
+    ch.add_argument("--bars", action="store_true", help="Also list each bar: written chord and heard chord")
+    ch.add_argument("--json", action="store_true", help="Print the full result as JSON")
 
     nv = sub.add_parser("native", help="acemusic.cpp and acestep.cpp, the C++ Flash and ACE-Step: download their models, check them")
     nvsub = nv.add_subparsers(dest="native_cmd", required=True)
@@ -348,6 +357,36 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Wrote {args.out}")
         else:
             print(text)
+        return 0
+
+    if args.cmd == "chords":
+        from pathlib import Path
+
+        from . import analysis
+        from . import audio as au
+        from .project_store import Grid
+        from .score import Key, SongScore
+
+        src = Path(args.score)
+        if src.is_dir():
+            src = src / "score" / "song.json"
+        if not src.is_file():
+            print(f"No score at {src}. Give a Milestone 1c run folder or its score/song.json.")
+            return 1
+        score = SongScore.model_validate_json(src.read_text(encoding="utf-8"))
+        grid = Grid(bpm=score.bpm, beats_per_bar=score.beats_per_bar, bars=score.bars, sample_rate=48000, key=score.key)
+        results = {}
+        for a in args.audio:
+            x = au.fit_length(au.read_audio(a, grid.sample_rate), grid.length)
+            results[a] = analysis.chord_check(x, grid.sample_rate, grid, score.chords, Key(score.key).scale)
+        if args.json:
+            print(json.dumps(results, indent=2))
+            return 0
+        print(f"Score: {score.key}, {score.bpm} BPM, {score.bars} bars")
+        for a, r in results.items():
+            print(f"{a}: chord {r['chord_match']}, root {r['root_match']}, fits {r['fits']} ({r['bars_compared']} of {r['bars']} bars compared)")
+            if args.bars:
+                print("    " + " | ".join(f"{b['bar']}: {b['written']}->{b['heard']}" for b in r["per_bar"]))
         return 0
 
     if args.cmd == "native":
@@ -507,6 +546,9 @@ def main(argv: list[str] | None = None) -> int:
             midi=midi,
             flash_wav=flash_wav,
             render_check=render_check,
+            chord_check=args.chord_check or settings.chord_check,
+            align_first_beat=args.align_first_beat or settings.align_first_beat,
+            first_beat_max_s=args.first_beat_max if args.first_beat_max is not None else settings.first_beat_max_s,
             bpm=args.bpm,
             key=args.key,
             base_seed=args.seed,

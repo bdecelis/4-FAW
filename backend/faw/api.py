@@ -15,6 +15,8 @@ from . import __version__
 from . import audio as au
 from .config import Settings, get_settings
 from .experiments import DEFAULT_LYRICS_A, DEFAULT_LYRICS_B, M1Options, M1Runner
+from .flow import Flow, FlowError, FlowFiles, catalog_json, presets
+from .flow_runner import FlowRunner
 from .jobs import JobQueue
 from .models import get_music_model
 from .models.base import MusicModel
@@ -71,6 +73,16 @@ class RegenerateRequest(BaseModel):
     seed: int | None = None
 
 
+class FlowCheckRequest(BaseModel):
+    flow: Flow
+    mode: Literal["commercial", "experimental"] = "commercial"
+
+
+class FlowRunRequest(BaseModel):
+    flow: Flow
+    force: list[str] = []  # steps to run again even if their results are kept
+
+
 class M1Request(BaseModel):
     description: str = "dusty 90 bpm boom bap with Rhodes and upright bass"
     bars: int = Field(default=8, ge=4, le=64)
@@ -90,6 +102,7 @@ def create_app(
     model: MusicModel | None = None,
     planner: Planner | None = None,
     queue: JobQueue | None = None,
+    flow_runner: FlowRunner | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     app = FastAPI(title="Future Audio Workstation", version=__version__)
@@ -101,6 +114,8 @@ def create_app(
     app.state.settings, app.state.store, app.state.registry = settings, store, registry
     app.state.model, app.state.planner, app.state.queue = model, planner, queue
     projects: dict[str, Project] = {}
+    flows = flow_runner or FlowRunner(settings, registry, model=model, planner=planner)
+    flow_runs: dict[str, dict[str, Any]] = {}  # job id -> live status of each step
 
     def open_project(pid: str) -> Project:
         if pid not in projects:
@@ -332,6 +347,87 @@ def create_app(
             return {"summary": report["summary"], "output_folder": report["output_folder"], "vocals": report["vocals"]}
 
         return queue.submit("m1", run, title="Milestone 1 tests").to_dict()
+
+    # -- flows (the node editor) -----------------------------------------------------
+    @app.get("/api/flows/catalog")
+    def flow_catalog() -> dict[str, Any]:
+        return catalog_json(registry) | {"backend": settings.backend}
+
+    @app.get("/api/flows/presets")
+    def flow_presets() -> list[dict[str, Any]]:
+        return presets()
+
+    @app.post("/api/flows/check")
+    def flow_check(body: FlowCheckRequest) -> dict[str, Any]:
+        return flows.preview(body.flow, body.mode)
+
+    @app.get("/api/flows/results/{key}/{rel:path}")
+    def flow_result_file(key: str, rel: str) -> FileResponse:
+        try:
+            path = flows.cache.file(key, rel)
+        except (ValueError, FileNotFoundError):
+            raise HTTPException(404, "No such result") from None
+        media = "audio/wav" if path.suffix == ".wav" else "audio/midi" if path.suffix == ".mid" else "application/octet-stream"
+        return FileResponse(path, media_type=media, filename=path.name)
+
+    @app.get("/api/projects/{pid}/flows")
+    def list_flows(pid: str) -> list[dict[str, Any]]:
+        return FlowFiles(open_project(pid).folder).list()
+
+    @app.get("/api/projects/{pid}/flows/{slug}")
+    def get_flow(pid: str, slug: str) -> dict[str, Any]:
+        try:
+            return FlowFiles(open_project(pid).folder).load(slug).model_dump()
+        except KeyError:
+            raise HTTPException(404, "No such flow") from None
+
+    @app.put("/api/projects/{pid}/flows")
+    def save_flow(pid: str, flow: Flow) -> dict[str, Any]:
+        files = FlowFiles(open_project(pid).folder)
+        return {"slug": files.save(flow), "flows": files.list()}
+
+    @app.delete("/api/projects/{pid}/flows/{slug}")
+    def delete_flow(pid: str, slug: str) -> list[dict[str, Any]]:
+        files = FlowFiles(open_project(pid).folder)
+        if not files.delete(slug):
+            raise HTTPException(404, "No such flow")
+        return files.list()
+
+    @app.post("/api/projects/{pid}/flows/run")
+    def run_flow(pid: str, body: FlowRunRequest) -> dict[str, Any]:
+        p = open_project(pid)
+        mode = p.info()["mode"]
+        check = flows.preview(body.flow, mode)
+        if check["problems"]:
+            raise HTTPException(400, {"message": "The flow can't run yet", "problems": check["problems"]})
+        state: dict[str, Any] = {"nodes": {}, "result": None}
+
+        def on_status(nid: str, rec: dict[str, Any]) -> None:
+            state["nodes"][nid] = dict(rec)
+
+        def run(progress: Any) -> dict[str, Any]:
+            try:
+                res = flows.run(body.flow, mode, progress, status=on_status, force=set(body.force))
+            except FlowError as e:
+                raise RuntimeError(str(e)) from None
+            state["result"] = res
+            return {k: res[k] for k in ("ran", "reused", "failed", "seconds")}
+
+        job = queue.submit("flow", run, project_id=pid, title=f"Run flow: {body.flow.name}")
+        flow_runs[job.id] = state
+        while len(flow_runs) > 50:
+            flow_runs.pop(next(iter(flow_runs)))
+        return job.to_dict()
+
+    @app.get("/api/flows/runs/{job_id}")
+    def flow_run_status(job_id: str) -> dict[str, Any]:
+        if job_id not in flow_runs:
+            raise HTTPException(404, "No such flow run")
+        try:
+            job = queue.get(job_id).to_dict()
+        except KeyError:
+            job = None
+        return {"job": job, **flow_runs[job_id]}
 
     @app.websocket("/ws")
     async def ws(socket: WebSocket) -> None:

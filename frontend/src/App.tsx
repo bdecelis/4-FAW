@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ACE_TRACKS, api, Health, Job, Mode, ProjectSummary, Snapshot, subscribeJobs } from "./api";
 import { engine, PlayableTrack } from "./audioEngine";
+import { FlowEditor } from "./components/flow/FlowEditor";
 import { PlanPanel } from "./components/PlanPanel";
 import { JobsPanel, M1Panel } from "./components/Side";
 import { Timeline } from "./components/Timeline";
@@ -16,6 +17,7 @@ export default function App() {
   const [loop, setLoop] = useState(true);
   const [position, setPosition] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [screen, setScreen] = useState<"song" | "flow">(() => (localStorage.getItem("faw.screen") === "flow" ? "flow" : "song"));
   const snapRef = useRef<Snapshot | null>(null);
   snapRef.current = snap;
 
@@ -135,7 +137,7 @@ export default function App() {
   };
 
   const busy = jobs.some((j) => j.status === "running" || j.status === "queued");
-  const err = (m: string) => setError(m);
+  const err = useCallback((m: string) => setError(m), []);
 
   return (
     <div className="app">
@@ -152,6 +154,20 @@ export default function App() {
           ))}
         </select>
         <button onClick={() => setCreating((v) => !v)}>New project</button>
+        <div className="seg">
+          {(["song", "flow"] as const).map((s) => (
+            <button
+              key={s}
+              className={screen === s ? "on" : ""}
+              onClick={() => {
+                setScreen(s);
+                localStorage.setItem("faw.screen", s);
+              }}
+            >
+              {s === "song" ? "Song" : "Flow editor"}
+            </button>
+          ))}
+        </div>
         <span className="spacer" />
         {health && (
           <span className={`badge ${health.backend === "real" ? (health.music_model.ok ? "ok" : "warn") : ""}`} title={health.music_model.detail ?? ""}>
@@ -178,6 +194,23 @@ export default function App() {
         />
       )}
 
+      {screen === "flow" ? (
+        <div className="main flow-screen">
+          {snap ? (
+            <FlowEditor
+              key={snap.project.id}
+              project={snap.project}
+              onModeChange={(m) => api.patchProject(snap.project.id, { mode: m }).then(setSnap).catch((x) => err(String(x.message ?? x)))}
+              onError={err}
+            />
+          ) : (
+            <div className="panel empty">Create a project to start. Flows are saved in the project.</div>
+          )}
+          <aside className="side narrow">
+            <JobsPanel jobs={jobs} />
+          </aside>
+        </div>
+      ) : (
       <div className="main">
         <div className="work">
           {snap ? (
@@ -238,6 +271,7 @@ export default function App() {
           <M1Panel jobs={jobs} projects={projects} onOpen={openProject} onError={err} />
         </aside>
       </div>
+      )}
     </div>
   );
 }

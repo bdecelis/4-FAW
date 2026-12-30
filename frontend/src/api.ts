@@ -1,5 +1,7 @@
 // Types and calls for the backend API.
 
+import type { Catalog, FlowDoc, FlowRunState, Preset, Preview, SavedFlow } from "./flowLogic";
+
 export type Mode = "commercial" | "experimental";
 
 export const ACE_TRACKS = [
@@ -147,7 +149,12 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
     let detail = r.statusText;
     try {
       const j = await r.json();
-      detail = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail);
+      detail =
+        typeof j.detail === "string"
+          ? j.detail
+          : j.detail?.problems
+            ? `${j.detail.message}: ${j.detail.problems.map((p: { message: string }) => p.message).join("; ")}`
+            : JSON.stringify(j.detail);
     } catch {
       /* keep status text */
     }
@@ -187,6 +194,17 @@ export const api = {
   audioUrl: (id: string, hash: string) => `/api/projects/${id}/audio/${hash}`,
   jobs: () => call<Job[]>("GET", "/api/jobs"),
   runM1: (opts: Record<string, unknown>) => call<Job>("POST", "/api/experiments/m1", opts),
+  // Flow editor
+  flowCatalog: () => call<Catalog>("GET", "/api/flows/catalog"),
+  flowPresets: () => call<Preset[]>("GET", "/api/flows/presets"),
+  checkFlow: (flow: FlowDoc, mode: Mode) => call<Preview>("POST", "/api/flows/check", { flow, mode }),
+  flows: (id: string) => call<SavedFlow[]>("GET", `/api/projects/${id}/flows`),
+  flow: (id: string, slug: string) => call<FlowDoc>("GET", `/api/projects/${id}/flows/${encodeURIComponent(slug)}`),
+  saveFlow: (id: string, flow: FlowDoc) => call<{ slug: string; flows: SavedFlow[] }>("PUT", `/api/projects/${id}/flows`, flow),
+  deleteFlow: (id: string, slug: string) => call<SavedFlow[]>("DELETE", `/api/projects/${id}/flows/${encodeURIComponent(slug)}`),
+  runFlow: (id: string, flow: FlowDoc, force: string[] = []) => call<Job>("POST", `/api/projects/${id}/flows/run`, { flow, force }),
+  flowRun: (jobId: string) => call<FlowRunState>("GET", `/api/flows/runs/${jobId}`),
+  flowResultUrl: (url: string) => `/api/flows/results/${url}`,
 };
 
 /** Subscribe to job events over the WebSocket, reconnecting if it drops. */

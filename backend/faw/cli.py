@@ -1,4 +1,4 @@
-"""Command line: `faw serve`, `faw check`, `faw plan`, `faw m1`, `faw m1b`, `faw m1c`, `faw separate`, `faw flash`."""
+"""Command line: `faw serve`, `faw check`, `faw plan`, `faw m1`, `faw m1b`, `faw m1c`, `faw flow`, `faw separate`, `faw flash`, `faw deformer`, `faw stemfission`."""
 
 from __future__ import annotations
 
@@ -112,6 +112,59 @@ def _settings_command(args) -> int:
     return 0
 
 
+def _flow_command(args, settings) -> int:
+    from pathlib import Path
+
+    from .flow import Flow, FlowError, preset, presets
+    from .flow_runner import FlowRunner
+    from .registry import Registry
+
+    if args.flow_cmd == "presets":
+        for p in presets():
+            print(f"{p['id']}: {p['name']}. {p['description']}")
+            if args.out:
+                out = Path(args.out)
+                out.mkdir(parents=True, exist_ok=True)
+                (out / f"{p['id']}.json").write_text(json.dumps(p["flow"], indent=2), encoding="utf-8")
+                print(f"  written to {out / (p['id'] + '.json')}")
+        return 0
+    src = Path(args.flow)
+    try:
+        flow = Flow.model_validate_json(src.read_text(encoding="utf-8")) if src.suffix == ".json" else preset(args.flow)
+    except (OSError, KeyError, ValueError) as e:
+        print(f"Can't read the flow {args.flow}: {e}")
+        return 2
+    runner = FlowRunner(settings, Registry.load())
+    if args.flow_cmd == "check":
+        res = runner.preview(flow, args.mode)
+        for p in res["problems"]:
+            print(f"Problem{' at ' + p['node'] if p['node'] else ''}: {p['message']}")
+        for nid in res["order"]:
+            print(f"  {nid}: {'kept, will be reused' if res['nodes'][nid]['cached'] else 'will run'}")
+        return 1 if res["problems"] else 0
+    try:
+        res = runner.run(flow, args.mode, _print_progress, force={x.strip() for x in args.force.split(",") if x.strip()})
+    except FlowError as e:
+        for p in e.problems:
+            print(f"Problem{' at ' + p.node if p.node else ''}: {p.message}")
+        return 1
+    print()
+    for nid in res["order"]:
+        r = res["nodes"][nid]
+        line = f"{nid} ({r['label']}): {r['status']}"
+        if r.get("error"):
+            line += f": {r['error']}"
+        print(line)
+        for note in r.get("notes") or []:
+            print(f"    {note}")
+        for port, files in (r.get("outputs") or {}).items():
+            if port.startswith("_"):
+                continue
+            for f in files:
+                print(f"    {port}: {runner.cache.root / f['url']}")
+    return 1 if res["failed"] else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="faw", description="Future Audio Workstation backend")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -168,14 +221,25 @@ def main(argv: list[str] | None = None) -> int:
     mc.add_argument("--no-lock", action="store_true", help="Don't move stems onto their parts' note starts")
     mc.add_argument("--no-gate", action="store_true", help="Don't mute stems where their parts are silent")
     mc.add_argument("--mode", default="commercial", choices=["commercial", "experimental"])
-    mc.add_argument("--stem-separator", choices=["htdemucs", "htdemucs_6stems", "deformer"], help="Which separator cuts the instruments (default: FAW_STEM_SEPARATOR_FAMILY); deformer needs --mode experimental")
+    mc.add_argument("--stem-separator", choices=["htdemucs", "htdemucs_6stems", "deformer", "stem-fission"], help="Which separator cuts the instruments (default: FAW_STEM_SEPARATOR_FAMILY); deformer needs --mode experimental")
     mc.add_argument("--release-flash", action="store_true", help="Stop the Flash service after its render, to free GPU memory")
+
+    fw = sub.add_parser("flow", help="Run or check a flow (a recipe from the flow editor, or a preset) without the browser")
+    fwsub = fw.add_subparsers(dest="flow_cmd", required=True)
+    fwp = fwsub.add_parser("presets", help="List the preset flows, or write them as recipe files with --out")
+    fwp.add_argument("--out", help="Folder to write the presets into, one JSON file each")
+    for name, text in (("check", "Check a flow and show which steps would run and which are kept"), ("run", "Run a flow; steps whose results are kept are reused")):
+        fx = fwsub.add_parser(name, help=text)
+        fx.add_argument("flow", help="A recipe file (.json) or a preset id (see `faw flow presets`)")
+        fx.add_argument("--mode", default="commercial", choices=["commercial", "experimental"])
+        if name == "run":
+            fx.add_argument("--force", default="", help="Step ids to run again even if kept, comma separated (the steps after them rerun too)")
 
     sp = sub.add_parser("separate", help="Split an audio file with the audio.cpp separator (vocals, or stems with --stems)")
     sp.add_argument("audio")
     sp.add_argument("--out", default="separated", help="Folder for the stems (default: ./separated)")
     sp.add_argument("--stems", action="store_true", help="Use the multi-stem separator (FAW_STEM_SEPARATOR_MODEL) instead")
-    sp.add_argument("--stem-separator", choices=["htdemucs", "htdemucs_6stems", "deformer"], help="With --stems: which separator (deformer is non-commercial)")
+    sp.add_argument("--stem-separator", choices=["htdemucs", "htdemucs_6stems", "deformer", "stem-fission"], help="With --stems: which separator (deformer is non-commercial)")
 
     fl = sub.add_parser("flash", help="Set up and check the built-in ACE Music Flash engine (no ACE Music app needed)")
     fsub = fl.add_subparsers(dest="flash_cmd", required=True)
@@ -207,6 +271,20 @@ def main(argv: list[str] | None = None) -> int:
     dd.add_argument("--checkpoint", default="deformer_m.pt", help="Which checkpoint (default: deformer_m.pt, the best in DeFormer's own tables)")
     dd.add_argument("--dry-run", action="store_true")
     dsub.add_parser("check", help="Show whether DeFormer is ready")
+
+    sfp = sub.add_parser("stemfission", help="Set up Stem Fission, Meta's four-stem separator and vocal de-reverb model (MIT)")
+    sfsub = sfp.add_subparsers(dest="stemfission_cmd", required=True)
+    sfs = sfsub.add_parser("setup", help="Make Stem Fission's Python environment and install its code and PyTorch")
+    sfs.add_argument("--python", help="A Python 3.12 or newer to build the environment with (default: uv, else the newest found)")
+    sfs.add_argument("--torch-index-url", help="Install PyTorch from this index instead")
+    sfs.add_argument("--cpu", action="store_true", help="Install the CPU build of PyTorch (works, slowly)")
+    sfs.add_argument("--no-uv", action="store_true", help="Don't use uv even if it is installed")
+    sfs.add_argument("--dry-run", action="store_true", help="Show the commands without running them")
+    sfd = sfsub.add_parser("download", help="Download a Stem Fission model's weights from Hugging Face (no account needed)")
+    sfd.add_argument("--model", default="v1-Large", choices=["v1-Large", "v1-Small", "dereverb-v1-Large"], help="Which model (default: v1-Large, 4.1 GB)")
+    sfd.add_argument("--dry-run", action="store_true")
+    sfc = sfsub.add_parser("check", help="Show whether Stem Fission is ready")
+    sfc.add_argument("--model", default=None, choices=["v1-Large", "v1-Small", "dereverb-v1-Large"], help="Which model to check (default: FAW_STEMFISSION_MODEL)")
 
     st = sub.add_parser("start", help="Start what a real run needs (ACE-Step, Ollama, the Flash service if used) and wait until it answers")
     st.add_argument("--wait", type=float, default=900, help="Longest wait in seconds (default 900)")
@@ -287,6 +365,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.deformer_cmd == "download":
             return deformer.download(settings, accept_licence=args.accept_licence, checkpoint=args.checkpoint, dry_run=args.dry_run)
         res = deformer.DeformerSeparator.from_settings(settings).check()
+        print(json.dumps(res, indent=2))
+        return 0 if res["ok"] else 1
+
+    if args.cmd == "stemfission":
+        from . import stemfission
+
+        if args.stemfission_cmd == "setup":
+            return stemfission.setup(settings, python=args.python, torch_index=args.torch_index_url, cpu=args.cpu, no_uv=args.no_uv, dry_run=args.dry_run)
+        if args.stemfission_cmd == "download":
+            return stemfission.download(stemfission.find_stemfission(settings) or settings, model=args.model, dry_run=args.dry_run)
+        res = stemfission.StemFissionSeparator.from_settings(settings, args.model).check()
         print(json.dumps(res, indent=2))
         return 0 if res["ok"] else 1
 
@@ -427,6 +516,9 @@ def main(argv: list[str] | None = None) -> int:
             release_flash=args.release_flash,
         )
         return _run_experiment(runner, opts)
+
+    if args.cmd == "flow":
+        return _flow_command(args, settings)
 
     if args.cmd == "separate":
         from pathlib import Path

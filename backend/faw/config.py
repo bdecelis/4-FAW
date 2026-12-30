@@ -68,6 +68,11 @@ def _flash_home() -> Path:
     return Path(home).resolve() if home else Path(_env("DATA_DIR", "./data")).resolve() / "flash"
 
 
+def _stemfission_home() -> Path:
+    home = _env("STEMFISSION_HOME", "")
+    return Path(home).resolve() if home else Path(_env("DATA_DIR", "./data")).resolve() / "stemfission"
+
+
 def _deformer_home() -> Path:
     home = _env("DEFORMER_HOME", "")
     return Path(home).resolve() if home else Path(_env("DATA_DIR", "./data")).resolve() / "deformer"
@@ -150,6 +155,14 @@ class Settings:
     deformer_home: Path = field(default_factory=lambda: _deformer_home())
     deformer_checkpoint: str = field(default_factory=lambda: _env("DEFORMER_CHECKPOINT", ""))
     deformer_device: str = field(default_factory=lambda: _env("DEFORMER_DEVICE", "cuda"))
+
+    # Stem Fission (MIT): Meta's four-stem separator and vocal de-reverb model, in its own
+    # environment made by `faw stemfission setup`. A flow step picks the model; the
+    # model here is the one `faw m1c --stem-separator stem-fission` and `faw separate` use.
+    stemfission_home: Path = field(default_factory=lambda: _stemfission_home())
+    stemfission_model: str = field(default_factory=lambda: _env("STEMFISSION_MODEL", "v1-Large"))
+    stemfission_quality: str = field(default_factory=lambda: _env("STEMFISSION_QUALITY", ""))
+    stemfission_device: str = field(default_factory=lambda: _env("STEMFISSION_DEVICE", "cuda"))
 
     sample_rate: int = 48000
 

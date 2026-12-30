@@ -226,6 +226,51 @@
       "checksum": null,
       "adapter": "deformer",
       "notes": "Optional stem separator for Milestone 1c (FAW_STEM_SEPARATOR_FAMILY=deformer). Licence checked 19 Dec 2026."
+    },
+    {
+      "id": "stem-fission-v1-large",
+      "name": "Stem Fission v1-Large",
+      "kind": "separation",
+      "tasks": ["separate"],
+      "licence": "MIT (code and weights, per the LICENSE file and README of facebookresearch/stem-fission); encoder weights derived from PupuM2D, also MIT",
+      "tier": "open",
+      "conditions": [],
+      "training_data": "Not stated",
+      "hardware": "About 7 GB VRAM at bf16 on a CUDA GPU; 4.1 GB download",
+      "source": "https://github.com/facebookresearch/stem-fission",
+      "checksum": null,
+      "adapter": "stemfission",
+      "notes": "Vocals, drums, bass and other (other is what is left after the other three). Licence read from the repository's LICENSE file and README on 30 Dec 2026. The training data isn't stated: check it before selling music made with its stems."
+    },
+    {
+      "id": "stem-fission-v1-small",
+      "name": "Stem Fission v1-Small",
+      "kind": "separation",
+      "tasks": ["separate"],
+      "licence": "MIT (code and weights, per the LICENSE file and README of facebookresearch/stem-fission); encoder weights derived from PupuM2D, also MIT",
+      "tier": "open",
+      "conditions": [],
+      "training_data": "Not stated",
+      "hardware": "About 4 GB VRAM at bf16; 1.8 GB download",
+      "source": "https://github.com/facebookresearch/stem-fission",
+      "checksum": null,
+      "adapter": "stemfission",
+      "notes": "Faster than v1-Large and lower quality; the same four stems. Licence read from the repository's LICENSE file and README on 30 Dec 2026. The training data isn't stated: check it before selling music made with its stems."
+    },
+    {
+      "id": "stem-fission-dereverb",
+      "name": "Stem Fission de-reverb",
+      "kind": "separation",
+      "tasks": ["dereverb"],
+      "licence": "MIT (code and weights, per the LICENSE file and README of facebookresearch/stem-fission); encoder weights derived from PupuM2D, also MIT",
+      "tier": "open",
+      "conditions": [],
+      "training_data": "Not stated",
+      "hardware": "About 7 GB VRAM at bf16; 3.6 GB download",
+      "source": "https://github.com/facebookresearch/stem-fission",
+      "checksum": null,
+      "adapter": "stemfission",
+      "notes": "Takes the reverb off an isolated vocal, giving a dry vocal and the reverb. Licence read from the repository's LICENSE file and README on 30 Dec 2026. The training data isn't stated: check it before selling music made with its stems."
     }
   ]
 }

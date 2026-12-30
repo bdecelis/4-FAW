@@ -33,6 +33,8 @@ from . import audio as au
 SEP_RATE = 44100  # the separation models are trained on 44.1 kHz audio
 
 MODEL_IDS = {"mel_band_roformer": "mel-band-roformer", "htdemucs": "htdemucs", "htdemucs_6stems": "htdemucs", "bs_roformer": "bs-roformer"}
+# FAW_VOCAL_SEPARATOR_FAMILY or FAW_STEM_SEPARATOR_FAMILY set to stem_fission uses Stem Fission
+# (faw/stemfission.py) with FAW_STEMFISSION_MODEL, instead of audio.cpp.
 
 
 class Separator(Protocol):
@@ -180,6 +182,16 @@ def get_separators(settings: Any) -> dict[str, Any]:
         ("vocals", settings.vocal_separator_model, settings.vocal_separator_family),
         ("stems", settings.stem_separator_model, settings.stem_separator_family),
     ):
+        if family.strip().lower().replace("-", "_") == "stem_fission":
+            from .stemfission import StemFissionSeparator
+
+            sfsep = StemFissionSeparator.from_settings(settings, stems=("vocals",) if role == "vocals" else None)
+            chk = sfsep.check()
+            if chk["ok"]:
+                out[role] = sfsep
+            else:
+                out["why"][role] = chk.get("error", "not ready")
+            continue
         if role == "stems" and family.strip().lower() == "deformer":
             from .deformer import DeformerSeparator
 

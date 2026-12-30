@@ -131,11 +131,20 @@ class M1cRunner(M1bRunner):
                 uses.append("the extracted vocal it compares with the separated one (--no-extract-vocal skips it)")
             elif self.separators.get("vocals") is None:
                 uses.append("the vocal, because no vocal separator is set up")
-            if self.separators.get("stems") is None or opts.mode != "experimental":
+            ssep = self.separators.get("stems")
+            if ssep is None or not self._separator_allowed(ssep, opts.mode):
                 uses.append("cutting the instruments out of Flash's song")
         if "guide_cover" in opts.methods:
             uses.append("restyling the guide stems (the guide_cover method)")
         return uses
+
+    def _separator_allowed(self, sep: Any, mode: str) -> bool:
+        """Whether the project's mode lets this separator cut the instruments (a separator
+        the registry doesn't know counts as experimental only)."""
+        try:
+            return self.registry.allowed(self.registry.get(getattr(sep, "model_id", "")), mode)
+        except KeyError:
+            return mode == "experimental"
 
     # -- the whole run ---------------------------------------------------------------
     def run(self, opts: M1cOptions, progress: Progress = _noop) -> dict[str, Any]:  # type: ignore[override]

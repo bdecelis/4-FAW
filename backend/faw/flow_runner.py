@@ -421,7 +421,7 @@ class FlowRunner:
         info = {k: v for k, v in res.info.items() if isinstance(v, (str, int, float, bool))}
         return Outputs({"song": au.fit_length(res.audio, grid.length)}, [], {"seed": res.seed, **info})
 
-    def _separator(self, model_id: str, role: str) -> Any:
+    def _separator(self, model_id: str, role: str, quality: str = "default") -> Any:
         """The separator for a model id, or a StepError that says what to set up."""
         if self._separator_factory is not None:
             return self._separator_factory(model_id, role)
@@ -429,6 +429,16 @@ class FlowRunner:
 
         if self.backend == "mock":
             return MockSeparator() if role == "vocals" else None
+        if model_id.startswith("stem-fission"):
+            from .stemfission import MODEL_FOR_ID, StemFissionSeparator
+
+            model = MODEL_FOR_ID[model_id]
+            stems = {"vocals": ("vocals",), "stems": ("drums", "bass", "other"), "dereverb": None}[role]
+            sep = StemFissionSeparator.from_settings(self.s, model, quality="" if quality == "default" else quality, stems=stems)
+            chk = sep.check()
+            if not chk.get("ok"):
+                raise StepError(f"{chk.get('error', 'Stem Fission is not set up')} See docs/getting-started-windows.md (Stem Fission).")
+            return sep
         if model_id == "deformer":
             from .deformer import DeformerSeparator
 
@@ -477,7 +487,7 @@ class FlowRunner:
             res = self._generate(GenRequest("extract", caption, song.grid, track="vocals", src_audio=au.fit_length(mix, song.grid.length)), model_id)
             vocal = au.fit_length(res.audio, song_len)
             return Outputs({"vocal": vocal, "instrumental": mix}, ["ACE-Step's extract makes a new vocal, so the instrumental is the whole mix."])
-        sep = self._separator(model_id or "", "vocals")
+        sep = self._separator(model_id or "", "vocals", opts["quality"])
         progress(0.1, f"{sep.name}")
         try:
             vocal, inst = vocal_split(sep.separate(mix, SR), mix)
@@ -493,8 +503,8 @@ class FlowRunner:
         plan = song.score.to_plan(include_vocals=False)
         notes: list[str] = []
         cut: dict[str, np.ndarray] = {}
-        if model_id in ("htdemucs", "deformer"):
-            sep = self._separator(model_id, "stems")
+        if model_id in ("htdemucs", "deformer") or (model_id or "").startswith("stem-fission"):
+            sep = self._separator(model_id, "stems", opts["quality"])
             if sep is None:
                 notes.append(f"Test mode has no {model_id}; ACE-Step's extract stood in.")
             else:
@@ -518,6 +528,26 @@ class FlowRunner:
                 x = self._generate(req, "acestep-1.5-base").audio
             stems[st.name] = au.fit_length(x, grid.length)
         return Outputs({"stems": stems}, notes)
+
+    def _step_dereverb_vocal(self, inputs, opts, model_id, mode, progress) -> Outputs:
+        from .separate import SeparatorError
+
+        vocal = inputs["vocal"]
+        n = len(vocal)
+        if self.backend == "mock" and self._separator_factory is None:
+            # Test mode: a fixed split stands in for the model.
+            return Outputs({"vocal": (vocal * 0.85).astype(np.float32), "reverb": (vocal * 0.15).astype(np.float32)})
+        sep = self._separator(model_id or "", "dereverb", opts["quality"])
+        progress(0.1, sep.name)
+        try:
+            out = sep.separate(vocal, SR)
+        except SeparatorError as e:
+            raise StepError(str(e)) from e
+        if "vocals" not in out:
+            raise StepError(f"{sep.name} gave no dry vocal (got {', '.join(out) or 'nothing'})")
+        dry = au.fit_length(out["vocals"], n)
+        reverb = au.fit_length(out["reverb"], n) if "reverb" in out else (au.fit_length(vocal, n) - dry).astype(np.float32)
+        return Outputs({"vocal": dry, "reverb": reverb}, [], {"separator": sep.name})
 
     def _step_cover_stems(self, inputs, opts, model_id, mode, progress) -> Outputs:
         src: dict[str, np.ndarray] = inputs["stems"]

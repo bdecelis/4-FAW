@@ -84,7 +84,34 @@ DeFormer splits a song into 12 stems. Its code and checkpoints are under CC BY-N
    faw deformer check
    ```
 
-### 7. Ollama (optional)
+### 7. Stem Fission (optional, MIT)
+
+Stem Fission is Meta's separator: it splits a song into vocals, drums, bass and other, and a second model takes the reverb off a vocal. Its code and weights are under the MIT licence, so commercial projects can use it, but its training data isn't stated, so check that before you sell music made with its stems. In the flow editor it's a model choice in **Separate the vocal** and **Carve out instruments**, and the model behind **Remove the vocal's reverb**.
+
+1. Set up its own environment (about 3 GB, mostly PyTorch):
+
+   ```powershell
+   faw stemfission setup
+   ```
+
+2. Download the model you want. No Hugging Face account is needed.
+
+   ```powershell
+   faw stemfission download                              # v1-Large, 4.1 GB, about 7 GB of GPU memory
+   faw stemfission download --model v1-Small             # 1.8 GB, about 4 GB of GPU memory, faster
+   faw stemfission download --model dereverb-v1-Large    # 3.6 GB, for "Remove the vocal's reverb"
+   ```
+
+3. Check it:
+
+   ```powershell
+   faw stemfission check
+   faw stemfission check --model v1-Small
+   ```
+
+Stem Fission starts, separates and exits for each song, so it only holds GPU memory while it runs. On a 16 GB card it can still run out of memory while ACE-Step's server is running; the step then says so, and you can pick v1-Small or run `faw stop` first. To use it in `faw m1c` instead of HTDemucs: `faw m1c --stem-separator stem-fission`.
+
+### 8. Ollama (optional)
 
 The planner asks a local language model for the song's score. Without Ollama it uses its rule-based score, which Milestone 1c is built around anyway. If you want it, install Ollama from ollama.com and run `ollama pull gpt-oss:20b`. `faw start` starts it when it isn't running.
 
@@ -141,7 +168,7 @@ cd ..
 3. Pick a preset under **Open…**, change what you like, and press **Run**. The Jobs panel on the right shows progress; each step shows **running**, **done**, **kept** or **failed**.
 4. Press **Save** to keep the flow in the project.
 
-To run DeFormer or HTDemucs in a flow, switch the project to **Experimental** with the menu at the top of the flow editor first.
+To run DeFormer or HTDemucs in a flow, switch the project to **Experimental** with the menu at the top of the flow editor first. Stem Fission runs in commercial projects too; the preset **Flash song, Stem Fission** uses it for the vocal and the instruments (set it up first, step 7).
 
 If you'd rather not use the browser, `faw run flow run m1c-flash-song` runs a preset from the terminal (see [flow-editor.md](flow-editor.md), "Without the browser").
 
@@ -169,4 +196,5 @@ These are Flash's measurements, not 4-FAW's. If a faster runtime fails on your c
 - **Triton or the kernel fails to install:** `faw flash speedup` skips that step and Flash keeps working on the slower runtime.
 - **DeFormer download refused:** accept the form on its Hugging Face page and run the `hf.exe auth login` step again.
 - **The Flow editor button is missing, or the screen is blank:** the UI wasn't rebuilt after pulling. Run the "Once, after pulling the flow editor" steps above.
+- **A Stem Fission step says the GPU ran out of memory:** pick Stem Fission v1-Small in that step, or run `faw stop` to stop ACE-Step, and press Run again.
 - **A flow step fails at once:** its message says what isn't set up (for example the vocal separator's model path, or ACE-Step not running). Fix that and press Run again; the steps that worked are kept.

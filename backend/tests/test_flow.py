@@ -30,7 +30,7 @@ def test_catalog_lists_ports_steps_and_licence_tiers(registry):
 
 def test_presets_are_valid_in_commercial_mode(registry):
     ids = [p["id"] for p in presets()]
-    assert ids == ["m1c-flash-song", "m1c-guide-cover"]
+    assert ids == ["m1c-flash-song", "m1c-guide-cover", "stem-fission"]
     for pid in ids:
         assert check_flow(preset(pid), registry, "commercial") == []
 

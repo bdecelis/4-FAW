@@ -133,6 +133,10 @@ class StepType:
         return next((o for o in self.options if o.name == name), None)
 
 
+SEP_QUALITY = Option(
+    "quality", "Separation quality", "choice", "default", choices=("default", "medium", "high", "highest"), advanced=True,
+    help="Stem Fission only: higher is slower and cleaner. Default is highest for v1-Large and medium for v1-Small",
+)
 SEED = Option("seed", "Seed", "int", 1234, min=0, max=2**31 - 1, help="The same seed with the same settings gives the same result")
 
 STEPS: tuple[StepType, ...] = (
@@ -203,7 +207,8 @@ STEPS: tuple[StepType, ...] = (
         "Splits the vocal out of a mix, leaving the instrumental. ACE-Step's extract also needs the MIDI master.",
         inputs=(Port("mix", "mix", "Mix"), Port("midi", "midi", "MIDI master", optional=True)),
         outputs=(Port("vocal", "stem", "Vocal"), Port("instrumental", "mix", "Instrumental")),
-        models=("mel-band-roformer", "deformer", "acestep-1.5-base"),
+        options=(SEP_QUALITY,),
+        models=("mel-band-roformer", "stem-fission-v1-large", "stem-fission-v1-small", "deformer", "acestep-1.5-base"),
         default_model="mel-band-roformer",
         task="",  # separate, or extract for ACE-Step
     ),
@@ -211,11 +216,11 @@ STEPS: tuple[StepType, ...] = (
         "carve_instruments",
         "Carve out instruments",
         "Separate",
-        "Cuts one stem per instrument part out of an instrumental: with a separator, or with ACE-Step's extract.",
+        "Cuts one stem per instrument part out of an instrumental: with a separator, or with ACE-Step's extract. Stem Fission and HTDemucs give drums, bass and other, so parts without a stem of their own share other until the timing clean-up gates them.",
         inputs=(Port("mix", "mix", "Instrumental"), Port("midi", "midi", "MIDI master")),
         outputs=(Port("stems", "stems", "Stems"),),
-        options=(SEED,),
-        models=("acestep-1.5-base", "htdemucs", "deformer"),
+        options=(SEED, SEP_QUALITY),
+        models=("acestep-1.5-base", "stem-fission-v1-large", "stem-fission-v1-small", "htdemucs", "deformer"),
         default_model="acestep-1.5-base",
         task="",
     ),
@@ -233,6 +238,18 @@ STEPS: tuple[StepType, ...] = (
         models=("acestep-1.5-base", "acestep-1.5-turbo"),
         default_model="acestep-1.5-base",
         task="cover",
+    ),
+    StepType(
+        "dereverb_vocal",
+        "Remove the vocal's reverb",
+        "Clean up",
+        "Takes the reverb off an isolated vocal, giving a dry vocal and the reverb on its own (Stem Fission de-reverb).",
+        inputs=(Port("vocal", "stem", "Vocal"),),
+        outputs=(Port("vocal", "stem", "Dry vocal"), Port("reverb", "stem", "Reverb")),
+        options=(SEP_QUALITY,),
+        models=("stem-fission-dereverb",),
+        default_model="stem-fission-dereverb",
+        task="dereverb",
     ),
     StepType(
         "timing_cleanup",
@@ -561,9 +578,15 @@ def presets() -> list[dict[str, Any]]:
             ],
         }
     )
+    stem_fission = flash_song.model_copy(deep=True)
+    stem_fission.name = "Flash song, Stem Fission"
+    stem_fission.description = "Like Flash song, carved, with Stem Fission v1-Large separating the vocal and carving the drums, bass and other out of the instrumental instead of ACE-Step's extract."
+    stem_fission.node("vocal").model = "stem-fission-v1-large"
+    stem_fission.node("carve").model = "stem-fission-v1-large"
     return [
         {"id": "m1c-flash-song", "name": flash_song.name, "description": flash_song.description, "flow": flash_song.model_dump()},
         {"id": "m1c-guide-cover", "name": guide_cover.name, "description": guide_cover.description, "flow": guide_cover.model_dump()},
+        {"id": "stem-fission", "name": stem_fission.name, "description": stem_fission.description, "flow": stem_fission.model_dump()},
     ]
 
 

@@ -214,7 +214,7 @@ def test_setup_plan_windows(tmp_path):
     cmds = [" ".join(st.cmd) for st in steps]
     assert cmds[0].startswith("py -3.13 -m venv")
     assert any("torch==2.14.0" in c and "whl/cu130" in c for c in cmds)
-    assert any("acemusic @ https://github.com/ACE-Music/ACE-Music-V1-Flash/archive/refs/tags/v0.2.2.zip" in c for c in cmds)
+    assert any("acemusic @ https://github.com/ACE-Music/ACE-Music-V1-Flash/archive/refs/tags/v0.4.4.zip" in c for c in cmds)
     # The speed-ups are optional steps after Flash's code (Triton for Windows first).
     assert any("triton-windows==3.8.0.post29" in c for c in cmds) and any("flash-linear-attention" in c for c in cmds)
 

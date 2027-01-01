@@ -171,6 +171,18 @@ STEPS: tuple[StepType, ...] = (
         task="plan",
     ),
     StepType(
+        "change_tempo",
+        "Change the tempo",
+        "Write",
+        "Plays the MIDI master at another tempo. The melody keeps its pace: at double the tempo its notes are counted twice as long, so it isn't sung twice as fast (as in ACE Music's covers).",
+        inputs=(Port("midi", "midi", "MIDI master"),),
+        outputs=(Port("midi", "midi", "MIDI master"),),
+        options=(
+            Option("bpm", "New tempo (BPM)", "float", None, min=30, max=300, nullable=True, help="For example 148 turns a 74 BPM song into one at 148 with the melody at the same speed"),
+            Option("rewrite_parts", "Write the backing again", "bool", True, help="On: drums, bass and chord parts are written again for the new tempo. Off: every part is stretched as written, which keeps parts edited in a DAW"),
+        ),
+    ),
+    StepType(
         "render_guides",
         "Render guides",
         "Render",
@@ -192,6 +204,10 @@ STEPS: tuple[StepType, ...] = (
         options=(
             SEED,
             Option("speed", "Speed setting", "choice", "auto", choices=("auto", "transformers", "nanovllm", "vllm"), help="Flash's language-model runtime; auto picks the fastest one installed"),
+            Option("instrumental", "Instrumental", "bool", False, help="Nobody sings: an instrument plays the melody and the lyrics are left out. A song without lyrics is always rendered this way"),
+            Option("style_song", "Take the style from", "path", "", help="An audio file whose sound Flash should follow. Needs the ACE Music app or service (0.4.4 or newer) with its audio encoder. Use only music you have the rights to, and not to imitate a real singer", advanced=True),
+            Option("style_start", "Style passage starts at (s)", "float", None, min=0, max=600, step=1, nullable=True, help="Where the 20 seconds that are used begin. Empty lets ACE Music choose the loudest 20 seconds", advanced=True),
+            Option("style_as", "How Flash gets the style", "choice", "slot", choices=("slot", "turn", "both"), advanced=True, help="slot: in the prompt's reference slot (ACE Music's default); turn: in an earlier chat turn; both: both, which leaves out lyrics more often"),
             Option("lyric_lines", "Lyrics in the score", "bool", False, advanced=True, help="Also write the lyrics into the score as ABC w: lines"),
             Option("release", "Free the GPU afterwards", "bool", True, advanced=True, help="Stop Flash after its render so the next model has the memory"),
             Option("reuse_wav", "Reuse this Flash song", "path", "", advanced=True, help="A Flash render from an earlier run (00-flash-full-mix.wav), used instead of a new render"),
@@ -199,6 +215,7 @@ STEPS: tuple[StepType, ...] = (
         models=("ace-music-v1-flash",),
         default_model="ace-music-v1-flash",
         task="score_render",
+        version=2,  # 2: a song without lyrics gets an instrument melody voice (ACE Music 0.4.4)
     ),
     StepType(
         "separate_vocal",

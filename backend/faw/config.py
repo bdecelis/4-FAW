@@ -140,6 +140,9 @@ class Settings:
     audiocpp_cli: str = field(default_factory=lambda: _env("AUDIOCPP_CLI", ""))
     # cpu, cuda, vulkan, metal or best.
     audiocpp_backend: str = field(default_factory=lambda: _env("AUDIOCPP_BACKEND", "best"))
+    # When a run on the graphics card fails (out of memory, a driver crash), run it once
+    # more on the processor, as ACE Music 0.4.4 does with its audio.cpp models.
+    audiocpp_cpu_fallback: bool = field(default_factory=lambda: _env("AUDIOCPP_CPU_FALLBACK", "1").lower() not in ("0", "false", "no"))
     # Extra arguments added to every audio.cpp call, e.g. "--session-option mel_band_roformer.num_overlap=2".
     audiocpp_args: str = field(default_factory=lambda: _env("AUDIOCPP_ARGS", ""))
     # The vocal separator: a model folder or .gguf file for audio.cpp (empty: not used).

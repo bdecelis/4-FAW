@@ -165,7 +165,7 @@
       "source": "https://huggingface.co/ACE-Music/ACE-Music-V1-Flash",
       "checksum": null,
       "adapter": "flash",
-      "notes": "Renders a full mixed song and follows an ABC lead sheet given in the score field. Used by Milestone 1b. Licence terms read from a summary, not the licence file: read the licence yourself before any shared or paid use."
+      "notes": "Renders a full mixed song and follows an ABC lead sheet given in the score field. Used by Milestone 1b/1c and the flow editor's Flash song step. The built-in engine pins acemusic 0.4.4 (checked 1 Jan 2027: code still Apache 2.0, weights not re-released, and the licence says each release stays under the version it shipped with). Taking a style from another song (ACE Music 0.4.3+, passage choice 0.4.4) needs the app or service and its audio encoder from the same model page. The licence's acceptable use policy forbids imitating a real singer or artist without consent, so use only recordings you have the rights to as a style reference. Read the licence yourself before any shared or paid use."
     },
     {
       "id": "fluidsynth",

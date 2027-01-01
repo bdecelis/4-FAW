@@ -30,7 +30,7 @@ from .experiments import _slug
 from .experiments_m1b import _full_caption, _melody_seconds, _part_seconds
 from .experiments_m1c import VOCAL_CAPTION
 from .flow import CATALOG, Flow, FlowError, check_flow, model_tasks, node_keys, node_model, node_options, topo_order
-from .lyrics import apply_lyrics, flash_score_abc
+from .lyrics import INSTRUMENTAL_CAPTION, INSTRUMENTAL_LYRICS, apply_lyrics, flash_score_abc, is_sung, lyrics_for_flash
 from .midi import read_midi, score_from_midi, write_song_midi
 from .models.base import GenRequest
 from .planner import PlannedStem
@@ -376,6 +376,25 @@ class FlowRunner:
         progress(1.0, "done")
         return Outputs({"midi": Song(score, parts, path)}, notes, {"bpm": score.bpm, "key": score.key, "bars": score.bars})
 
+    def _step_change_tempo(self, inputs, opts, model_id, mode, progress) -> Outputs:
+        from .retime import RetimeError, retime
+
+        song: Song = inputs["midi"]
+        if opts["bpm"] is None:
+            raise StepError("Set the new tempo (BPM) on the Change the tempo step.")
+        try:
+            res = retime(song.score, song.parts, opts["bpm"], rewrite_parts=opts["rewrite_parts"])
+        except RetimeError as e:
+            raise StepError(str(e)) from e
+        work = self.work / f"song-{time.monotonic_ns()}"
+        work.mkdir(parents=True, exist_ok=True)
+        path = work / "song.mid"
+        write_song_midi(path, res.score, res.parts)
+        parts = _parts_from_midi(path, res.score)
+        progress(1.0, "done")
+        info = {"bpm": res.bpm, "old_bpm": res.old_bpm, "note_factor": res.factor, "bars": res.score.bars}
+        return Outputs({"midi": Song(res.score, parts, path)}, res.notes, info)
+
     def _step_render_guides(self, inputs, opts, model_id, mode, progress) -> Outputs:
         song: Song = inputs["midi"]
         parts = [p for p in song.parts if p.notes and (opts["include_vocal"] or p.track not in VOCAL_TRACKS)]
@@ -399,17 +418,31 @@ class FlowRunner:
             if not src.is_file():
                 raise StepError(f"No Flash song at {src}")
             return Outputs({"song": au.fit_length(au.read_audio(src, SR), grid.length)}, [f"Reused {src.name}; Flash didn't render again."])
-        plan = song.score.to_plan(include_vocals=True)
-        caption = (_full_caption(plan) + ". " + VOCAL_CAPTION)[:1000] if song.score.lyrics else _full_caption(plan)
-        abc = flash_score_abc(song.score, song.score.caption[:60], lyric_lines=opts["lyric_lines"])
+        instrumental = True if opts["instrumental"] else None  # None: instrumental when nothing is sung
+        lyrics = lyrics_for_flash(song.score, instrumental)
+        sung = lyrics != INSTRUMENTAL_LYRICS
+        plan = song.score.to_plan(include_vocals=sung)
+        caption = (_full_caption(plan) + ". " + VOCAL_CAPTION)[:1000] if sung else (_full_caption(plan) + ". " + INSTRUMENTAL_CAPTION)[:1000]
+        abc = flash_score_abc(song.score, song.score.caption[:60], lyric_lines=opts["lyric_lines"], instrumental=not sung)
         flash_parts = [p for p in song.parts if any(s.name == p.name for s in plan.stems)]
+        if not sung:
+            # The mock plays the melody on an instrument, as Flash is asked to.
+            flash_parts += [p for p in song.parts if p.track == "vocals" and p not in flash_parts]
+        notes: list[str] = []
+        if opts["instrumental"] and is_sung(song.score):
+            notes.append("Instrumental: an instrument plays the melody and the lyrics were left out.")
+        extra: dict[str, Any] = {}
+        if opts["style_song"]:
+            from .models.flash_api import StyleRef
+
+            extra["style"] = StyleRef(opts["style_song"], opts["style_start"], opts["style_as"])
         flash = self._flash(opts["speed"])
         if getattr(flash, "ENGINE", "") == "service":
             chk = flash.check()
             if not chk.get("ok"):
                 raise StepError(str(chk.get("detail") or "ACE Music Flash isn't reachable. Run `faw flash check`."))
         try:
-            res = flash.render(abc=abc, caption=caption, lyrics=song.score.lyrics, grid=grid, seed=opts["seed"], parts=flash_parts, progress=progress)
+            res = flash.render(abc=abc, caption=caption, lyrics=lyrics, grid=grid, seed=opts["seed"], parts=flash_parts, progress=progress, **extra)
         except Exception as e:  # noqa: BLE001
             raise StepError(f"Flash failed: {e}") from e
         finally:
@@ -419,7 +452,12 @@ class FlowRunner:
                 except Exception:  # noqa: BLE001
                     pass
         info = {k: v for k, v in res.info.items() if isinstance(v, (str, int, float, bool))}
-        return Outputs({"song": au.fit_length(res.audio, grid.length)}, [], {"seed": res.seed, **info})
+        if extra.get("style") is not None:
+            where = info.get("style_start")
+            notes.append(f"Style taken from {Path(opts['style_song']).name}" + (f", from {where:g} s." if isinstance(where, (int, float)) else "."))
+            if info.get("style_ignored"):
+                notes.append("Test mode: the style was not followed.")
+        return Outputs({"song": au.fit_length(res.audio, grid.length)}, notes, {"seed": res.seed, "instrumental": not sung, **info})
 
     def _separator(self, model_id: str, role: str, quality: str = "default") -> Any:
         """The separator for a model id, or a StepError that says what to set up."""
@@ -451,12 +489,12 @@ class FlowRunner:
         if model_id == "mel-band-roformer":
             if not self.s.vocal_separator_model:
                 raise StepError("No vocal separator model is set. Set FAW_VOCAL_SEPARATOR_MODEL to the Mel-Band RoFormer GGUF (docs/milestone-1c.md).")
-            sep = AudioCppSeparator(cli, self.s.vocal_separator_model, "mel_band_roformer", backend=self.s.audiocpp_backend, extra_args=self.s.audiocpp_args)
+            sep = AudioCppSeparator(cli, self.s.vocal_separator_model, "mel_band_roformer", backend=self.s.audiocpp_backend, extra_args=self.s.audiocpp_args, cpu_fallback=self.s.audiocpp_cpu_fallback)
         elif model_id == "htdemucs":
             if not self.s.stem_separator_model:
                 raise StepError("No stem separator model is set. Set FAW_STEM_SEPARATOR_MODEL to the HTDemucs GGUF (docs/milestone-1c.md).")
             fam = self.s.stem_separator_family if self.s.stem_separator_family.startswith("htdemucs") else "htdemucs"
-            sep = AudioCppSeparator(cli, self.s.stem_separator_model, fam, backend=self.s.audiocpp_backend, extra_args=self.s.audiocpp_args)
+            sep = AudioCppSeparator(cli, self.s.stem_separator_model, fam, backend=self.s.audiocpp_backend, extra_args=self.s.audiocpp_args, cpu_fallback=self.s.audiocpp_cpu_fallback)
         else:
             raise StepError(f"No separator for {model_id}")
         chk = sep.check()
@@ -493,7 +531,8 @@ class FlowRunner:
             vocal, inst = vocal_split(sep.separate(mix, SR), mix)
         except SeparatorError as e:
             raise StepError(str(e)) from e
-        return Outputs({"vocal": au.fit_length(vocal, song_len), "instrumental": au.fit_length(inst, song_len)}, [], {"separator": sep.name})
+        fell_back = [getattr(sep, "last_note", "")] if getattr(sep, "last_note", "") else []
+        return Outputs({"vocal": au.fit_length(vocal, song_len), "instrumental": au.fit_length(inst, song_len)}, fell_back, {"separator": sep.name})
 
     def _step_carve_instruments(self, inputs, opts, model_id, mode, progress) -> Outputs:
         from .separate import SeparatorError, stems_for_track
@@ -513,6 +552,8 @@ class FlowRunner:
                     cut = sep.separate(mix, SR)
                 except SeparatorError as e:
                     raise StepError(str(e)) from e
+                if getattr(sep, "last_note", ""):
+                    notes.append(sep.last_note)
         stems: dict[str, np.ndarray] = {}
         n = len(plan.stems)
         for i, st in enumerate(plan.stems, 1):

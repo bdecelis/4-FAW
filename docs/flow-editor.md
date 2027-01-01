@@ -22,6 +22,7 @@ The steps:
 |---|---|---|---|
 | Lyrics | | Lyrics | |
 | Write the song (MIDI master) | Lyrics (optional) | MIDI master | gpt-oss-20b, Devstral 24B or the rule-based planner |
+| Change the tempo | MIDI master | MIDI master | built-in |
 | Render guides | MIDI master | Stems | FluidSynth (the built-in synth if FluidSynth isn't set up) |
 | Flash song | MIDI master | Mix | ACE Music V1 Flash |
 | Separate the vocal | Mix, MIDI master (optional) | Stem (vocal), Mix (instrumental) | Mel-Band RoFormer, Stem Fission v1-Large or v1-Small, DeFormer, ACE-Step extract |
@@ -30,6 +31,12 @@ The steps:
 | ACE-Step cover per stem | Stems, MIDI master | Stems | ACE-Step 1.5 base or turbo |
 | Timing clean-up | MIDI master, Stems and/or a vocal | Stems, vocal | built-in |
 | Mix | Stems and/or a vocal | Mix | built-in |
+
+### From ACE Music 0.4.4
+
+- **Instrumental** (on the Flash song step): nobody sings. An instrument plays the melody, the lyrics are left out and the description says it's an instrumental. A song without lyrics always renders this way now, because Flash often sang a melody voice named "Vocal" even with no words (ACE Music found the same and names the voice like an instrument for its instrumental covers). So a flow with no lyrics gives a slightly different Flash song than before, and the Flash song step runs again once.
+- **Change the tempo** (a step between the MIDI master and what uses it): plays the song at another tempo while the melody keeps its pace. 148 BPM on a 74 BPM song gives notes twice as long, so the melody is sung as fast as before while the backing moves at 148. **Write the backing again** (on by default) has the arranger write the drums, bass and chord parts for the new tempo; turn it off to stretch every part as written, for parts you edited in a DAW. A melody on odd 16ths can't be halved, so the step then keeps the notes and takes the tempo nearest the old pace, and says so. Works with every Flash engine, because the MIDI master itself changes.
+- **Take the style from** (Flash song step, side panel): an audio file whose sound Flash should follow. ACE Music uses 20 seconds of it: **Style passage starts at** chooses which, and empty lets ACE Music take the loudest 20 seconds. Needs the ACE Music app or service at 0.4.4 or newer, with its audio encoder (4.4 GB, in ACE Music's Setup or `acemusic setup --audio-encoder`); the built-in engine can't do it. 4-FAW adds the file to ACE Music's library once and remembers it. Use only recordings you have the rights to: Flash's licence forbids imitating a real singer or artist without consent.
 
 Each step's main settings are on the step itself: the model, the seed, the cover strength, Flash's speed setting, the timing lock and gate. Select a step to see all of its settings in the side panel, with the model's licence and the step's results.
 

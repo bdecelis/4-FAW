@@ -9,6 +9,8 @@ FAW_BACKEND=mock, a small rule-based planner is used instead and the plan says s
 
 from __future__ import annotations
 
+import time
+
 import json
 import re
 from typing import Any, Literal
@@ -229,6 +231,29 @@ class Planner:
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "detail": f"Cannot reach the language model at {self.s.llm_url}: {e}"}
 
+    def wait_unloaded(self, timeout_s: float = 30.0, poll_s: float = 0.5) -> bool:
+        """Wait until Ollama has taken the planner's model off the graphics card.
+
+        keep_alive 0 asks Ollama to unload right after the answer, but the unload happens
+        in the background. A music model started at once would have to share the card, so
+        wait for it, as ACE Music 0.4.4 makes a song wait for its writing model. Returns
+        whether the model is gone (False after timeout_s, or when Ollama can't say)."""
+        if self.s.llm_provider != "ollama":
+            return True
+        want = self.s.llm_model
+        deadline = time.monotonic() + timeout_s
+        while True:
+            try:
+                running = self.client.get("/api/ps").json().get("models") or []
+            except Exception:  # noqa: BLE001  (an older Ollama without /api/ps: nothing to wait for)
+                return False
+            names = {m.get("name") or m.get("model") for m in running}
+            if want not in names and f"{want}:latest" not in names:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(poll_s)
+
     def _chat(self, messages: list[dict[str, str]]) -> str:
         if self.s.llm_provider == "ollama":
             r = self.client.post(
@@ -244,7 +269,9 @@ class Planner:
                 },
             )
             r.raise_for_status()
-            return r.json()["message"]["content"]
+            content = r.json()["message"]["content"]
+            self.wait_unloaded()
+            return content
         r = self.client.post(
             "/v1/chat/completions",
             json={

@@ -376,6 +376,8 @@ class M1cRunner(M1bRunner):
                     if not isinstance(vsep, MockSeparator):
                         self.registry.check(vsep.model_id, opts.mode, "separate")
                     sep_vocal, inst = vocal_split(vsep.separate(mix, sr), mix)
+                    if getattr(vsep, "last_note", ""):
+                        notes_out.append(vsep.last_note)
                 except (SeparatorError, LicenceError) as e:
                     notes_out.append(f"The vocal separator wasn't used, so the vocal comes from ACE-Step's extract: {e}")
             else:
@@ -415,6 +417,8 @@ class M1cRunner(M1bRunner):
             try:
                 entry = self.registry.check(ssep.model_id, opts.mode, "separate")
                 cut = ssep.separate(inst, sr)
+                if getattr(ssep, "last_note", ""):
+                    notes_out.append(ssep.last_note)
                 if entry.tier == "non_commercial":
                     notes_out.append(f"The instruments were cut by {ssep.name}, which is non-commercial ({entry.licence.split(' (')[0]}): these stems are not for music you sell.")
             except (SeparatorError, LicenceError) as e:

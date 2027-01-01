@@ -53,23 +53,37 @@ class SeparatorError(RuntimeError):
 class AudioCppSeparator:
     """Runs one audio.cpp separation model through audiocpp_cli."""
 
-    def __init__(self, cli: str, model: str, family: str = "mel_band_roformer", *, backend: str = "best", extra_args: str = "", timeout_s: float = 1800):
+    def __init__(self, cli: str, model: str, family: str = "mel_band_roformer", *, backend: str = "best", extra_args: str = "", timeout_s: float = 1800, cpu_fallback: bool = True):
         self.cli = cli
         self.model = model
         self.family = family
         self.backend = backend
         self.extra_args = extra_args
         self.timeout_s = timeout_s
+        self.cpu_fallback = cpu_fallback
+        self.last_backend = backend
+        self.last_note = ""
         self.name = f"audio.cpp {family}"
         self.model_id = MODEL_IDS.get(family, family)
 
-    def command(self, audio: Path, out_dir: Path) -> list[str]:
+    def command(self, audio: Path, out_dir: Path, backend: str | None = None) -> list[str]:
         cmd = [self.cli, "--task", "sep"]
         # A GGUF file names its own family; a model folder needs --family.
         if not self.model.lower().endswith(".gguf"):
             cmd += ["--family", self.family]
-        cmd += ["--model", self.model, "--backend", self.backend, "--audio", str(audio), "--out-dir", str(out_dir)]
+        cmd += ["--model", self.model, "--backend", backend or self.backend, "--audio", str(audio), "--out-dir", str(out_dir)]
         return cmd + shlex.split(self.extra_args)
+
+    def _run(self, cmd: list[str]) -> subprocess.CompletedProcess:
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout_s)
+        except FileNotFoundError as e:
+            raise SeparatorError(f"Can't run audio.cpp ({self.cli}): {e}") from e
+        except subprocess.TimeoutExpired as e:
+            raise SeparatorError(
+                f"audio.cpp took longer than {self.timeout_s:.0f} s and was stopped. If it ran on the processor,"
+                " check that FAW_AUDIOCPP_CLI is a CUDA or Vulkan build and FAW_AUDIOCPP_BACKEND is best, cuda or vulkan."
+            ) from e
 
     def check(self) -> dict[str, Any]:
         cli = shutil.which(self.cli) or (self.cli if Path(self.cli).is_file() else None)
@@ -88,14 +102,19 @@ class AudioCppSeparator:
             out_dir = Path(d) / "stems"
             out_dir.mkdir()
             au.write_wav(src, au.resample(au.to_stereo(x), sr, SEP_RATE), SEP_RATE)
-            cmd = self.command(src, out_dir)
             t0 = time.monotonic()
-            try:
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout_s)
-            except FileNotFoundError as e:
-                raise SeparatorError(f"Can't run audio.cpp ({self.cli}): {e}") from e
-            except subprocess.TimeoutExpired as e:
-                raise SeparatorError(f"audio.cpp took longer than {self.timeout_s:.0f} s and was stopped") from e
+            self.last_backend, self.last_note = self.backend, ""
+            proc = self._run(self.command(src, out_dir))
+            if proc.returncode != 0 and self.cpu_fallback and self.backend.strip().lower() != "cpu":
+                # The graphics card failed (out of memory, a driver crash): once more on the
+                # processor, slower but usually fine, as ACE Music 0.4.4 does.
+                first = (proc.stderr or proc.stdout or "").strip().splitlines()[-1:] or ["no message"]
+                for p in out_dir.iterdir():
+                    if p.is_file():
+                        p.unlink()
+                proc = self._run(self.command(src, out_dir, "cpu"))
+                self.last_backend = "cpu"
+                self.last_note = f"audio.cpp failed on the graphics card ({first[0][:200]}), so it ran on the processor."
             if proc.returncode != 0:
                 tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-8:]
                 raise SeparatorError("audio.cpp separation failed:\n" + "\n".join(tail))
@@ -205,7 +224,7 @@ def get_separators(settings: Any) -> dict[str, Any]:
         if not model:
             out["why"][role] = "no model set"
             continue
-        sep = AudioCppSeparator(cli, model, family, backend=settings.audiocpp_backend, extra_args=settings.audiocpp_args)
+        sep = AudioCppSeparator(cli, model, family, backend=settings.audiocpp_backend, extra_args=settings.audiocpp_args, cpu_fallback=getattr(settings, "audiocpp_cpu_fallback", True))
         chk = sep.check()
         if chk["ok"]:
             out[role] = sep

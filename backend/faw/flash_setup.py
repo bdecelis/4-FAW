@@ -28,14 +28,17 @@ from dataclasses import dataclass
 
 from .config import Settings
 
-ACEMUSIC_VERSION = "v0.2.2"
+# v0.4.4 (30 Dec 2026). The internal API flash_runner.py calls (validate_options, Session,
+# Pipeline, worker_commands, add_model_arguments, committed_pcm, write_wav) is the same as
+# in v0.2.2, and acemusic.generate still uses it the same way (read 1 Jan 2027).
+ACEMUSIC_VERSION = "v0.4.4"
 ACEMUSIC_URL = "https://github.com/ACE-Music/ACE-Music-V1-Flash/archive/refs/tags/{version}.zip"
 HF_REPO = "ACE-Music/ACE-Music-V1-Flash"
 LICENCE_URL = "https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE"
 WINDOWS_TORCH = ("torch==2.14.0", "https://download.pytorch.org/whl/cu130")
 CPU_TORCH_INDEX = "https://download.pytorch.org/whl/cpu"
 # The speed-ups, pinned as the official Flash project pins them for PyTorch 2.14
-# (pyproject.toml of acemusic v0.2.2): Triton for Windows, the DiT kernel, and the
+# (pyproject.toml of acemusic v0.2.2, unchanged in v0.4.4): Triton for Windows, the DiT kernel, and the
 # package nanovllm reads a packed 4-bit language model with.
 TRITON_WINDOWS = "triton-windows==3.8.0.post29"
 FLA = "flash-linear-attention>=0.6,<0.7"
@@ -102,7 +105,10 @@ def plan_setup(
     venv = settings.flash_home / "venv"
     py = str(settings.flash_python_path())
     steps: list[Step] = []
-    if use_uv:
+    if settings.flash_python_path().is_file():
+        # Setup run again (to update acemusic): keep the environment, install over it.
+        pass
+    elif use_uv:
         steps.append(Step("Create the Flash environment (Python 3.13, made by uv)", ["uv", "venv", "--seed", "--python", "3.13", str(venv)]))
     else:
         if not base_python:
@@ -170,14 +176,20 @@ def run_steps(steps: list[Step], dry_run: bool = False) -> int:
     return 0
 
 
-def setup(settings: Settings, *, python: str | None, torch_index: str | None, cpu: bool, no_uv: bool, dry_run: bool) -> int:
+def _tag(version: str) -> str:
+    """A release tag as the GitHub archive names it: 0.2.2 or v0.2.2 gives v0.2.2."""
+    v = version.strip()
+    return v if v.startswith("v") else f"v{v}"
+
+
+def setup(settings: Settings, *, python: str | None, torch_index: str | None, cpu: bool, no_uv: bool, dry_run: bool, version: str | None = None) -> int:
     use_uv = not no_uv and not python and shutil.which("uv") is not None
     base = None if use_uv else find_base_python(python)
     if not use_uv and base and not _is_312(base):
         print(f"{' '.join(base)} is older than Python 3.12, which Flash needs.")
         return 2
     try:
-        steps = plan_setup(settings, base_python=base, use_uv=use_uv, torch_index=torch_index, cpu=cpu)
+        steps = plan_setup(settings, base_python=base, use_uv=use_uv, torch_index=torch_index, cpu=cpu, version=_tag(version) if version else ACEMUSIC_VERSION)
     except RuntimeError as e:
         print(e)
         return 2

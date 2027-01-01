@@ -364,13 +364,41 @@ def _abc_safe(text: str) -> str:
     return re.sub(r"[\\*_~|%]", "", text)
 
 
-def flash_score_abc(score: SongScore, title: str = "", *, lyric_lines: bool = False) -> str:
+# What Flash gets as lyrics for a song that nobody sings (ACE Music's own word for it).
+INSTRUMENTAL_LYRICS = "[Instrumental]"
+# Added to the description of such a song, so it doesn't ask for a voice either.
+INSTRUMENTAL_CAPTION = "Instrumental, no vocals: a lead instrument plays the melody."
+# The melody voice's name when an instrument plays it. ACE Music 0.4.4 names it this way for
+# its instrumental covers, because a voice still named like a vocal is often sung anyway,
+# whatever the lyrics say (ACE Music issue #302).
+INSTRUMENT_MELODY_VOICE = 'V:Ins2 name="Ins2 Melody"'
+
+
+def is_sung(score: SongScore) -> bool:
+    """Whether any note of the melody carries a syllable."""
+    return any(n.syl for n in score.melody)
+
+
+def lyrics_for_flash(score: SongScore, instrumental: bool | None = None) -> str:
+    """The lyrics to send with flash_score_abc's score: the song's own, or the instrumental
+    marker when nobody sings (instrumental None: decide from the melody's syllables)."""
+    sung = is_sung(score) if instrumental is None else not instrumental
+    return score.lyrics if sung and score.lyrics.strip() else INSTRUMENTAL_LYRICS
+
+
+def flash_score_abc(score: SongScore, title: str = "", *, lyric_lines: bool = False, instrumental: bool | None = None) -> str:
     """The song in the layout ACE Music Flash writes and reads: a Vocal voice (the melody,
     with chord names) and an Instrument voice (the bass root of each bar's chord).
     lyric_lines adds ABC w: lines under the vocal; Flash's own scores have none, so this
-    is an option to test, not the default."""
+    is an option to test, not the default.
+
+    instrumental gives the melody to an instrument: the voice is named like one and no
+    w: lines are written. None (the default) does this when no note of the melody carries
+    a syllable, so a song without lyrics isn't sung anyway."""
     from .score import abc_header, abc_voice
 
+    if instrumental is None:
+        instrumental = not is_sung(score)
     key = score.key_obj()
     spb = score.steps_per_bar
     vocal = [(n.bar * spb + n.start, n.dur, [n.pitch]) for n in score.melody]
@@ -379,7 +407,7 @@ def flash_score_abc(score: SongScore, title: str = "", *, lyric_lines: bool = Fa
         root, _ = parse_chord(sym)
         bass.append((b * spb, spb, [41 + (root - 41) % 12]))
     vbody = abc_voice(vocal, key=key, bars=score.bars, steps_per_bar=spb, chords=score.chords)
-    if lyric_lines:
+    if lyric_lines and not instrumental:
         words = abc_lyric_lines(score.melody, score.bars)
         lines = []
         for i, music in enumerate(vbody.split("\n")):
@@ -390,8 +418,9 @@ def flash_score_abc(score: SongScore, title: str = "", *, lyric_lines: bool = Fa
     ibody = abc_voice(bass, key=key, bars=score.bars, steps_per_bar=spb)
     head = abc_header(score, title or score.caption[:60] or "Untitled")
     k_line = head.pop()  # K: goes after the voice list
+    melody_voice, melody_id = (INSTRUMENT_MELODY_VOICE, "V:Ins2") if instrumental else ('V:1 name="Vocal"', "V:1")
     return "\n".join(
         head
         + ["% Sections: " + ", ".join(f"{s.name} (bars {s.start_bar + 1}-{s.start_bar + s.bars})" for s in score.sections)]
-        + ['V:1 name="Vocal"', 'V:2 name="Instrument" clef=bass', k_line, "V:1", vbody, "V:2", ibody]
+        + [melody_voice, 'V:2 name="Instrument" clef=bass', k_line, melody_id, vbody, "V:2", ibody]
     ) + "\n"

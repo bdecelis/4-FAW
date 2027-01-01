@@ -212,6 +212,8 @@ See [docs/milestone-1c.md](docs/milestone-1c.md) for what changed, the output fi
 
 **Flow editor** at the top of the app shows the pipeline as steps you can rewire, swap models in and tune, with Milestone 1c's two methods as presets. Flows are saved in the project, and a run keeps each step's result, so after a change only the changed step and the ones after it run again. `faw flow run <preset or recipe file>` does the same from the terminal. See [docs/flow-editor.md](docs/flow-editor.md).
 
+Optional models for the flow editor, each set up in its own environment: Stem Fission (MIT, `faw stemfission`), DeFormer (non-commercial, `faw deformer`) and GroovaMusic, a song generator under an academic research licence that only experimental projects can use (`faw groova`). Their steps are in [docs/getting-started-windows.md](docs/getting-started-windows.md).
+
 ## Settings
 
 Settings come from environment variables, then from `faw.env` next to this README (and one in the folder you run from). `faw settings` shows them; `faw settings set KEY VALUE` saves one.
@@ -245,6 +247,10 @@ Settings come from environment variables, then from `faw.env` next to this READM
 | `FAW_DEFORMER_HOME` | `data/deformer` | DeFormer's environment and checkpoints |
 | `FAW_DEFORMER_CHECKPOINT` | `FAW_DEFORMER_HOME/checkpoints/deformer_m.pt` | Which DeFormer checkpoint |
 | `FAW_DEFORMER_DEVICE` | `cuda` | `cuda` or `cpu` |
+| `FAW_GROOVA_HOME` | `data/groova` | GroovaMusic's environment, code and weights (experimental, academic research licence) |
+| `FAW_GROOVA_COMPILE` | `auto` | `auto` compiles GroovaMusic's flow head when Triton is installed; `on` or `off` |
+| `FAW_GROOVA_BACKEND` | `native` | `native`, or `sglang` on Linux after `faw groova setup --linux-extras` |
+| `FAW_GROOVA_DEVICE` | `cuda` | GroovaMusic needs a CUDA GPU |
 | `FAW_ACESTEP_DIR` | empty | The ACE-Step 1.5 folder, so `faw start` can start its server |
 | `FAW_ACESTEP_START` | `uv run acestep-api` | The command `faw start` runs there |
 | `FAW_ACESTEP_CONFIG` | `acestep-v15-base` | The model ACE-Step loads (its `ACESTEP_CONFIG_PATH`) |

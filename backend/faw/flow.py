@@ -201,6 +201,26 @@ STEPS: tuple[StepType, ...] = (
         task="score_render",
     ),
     StepType(
+        "groova_song",
+        "GroovaMusic song",
+        "Render",
+        "GroovaMusic Producer sings and plays a whole song from a style prompt and the lyrics, as one mix. It takes no MIDI master, so its song won't follow 4-FAW's score; with score planning on it writes its own. Academic research licence: experimental projects only.",
+        inputs=(Port("lyrics", "lyrics", "Lyrics"),),
+        outputs=(Port("song", "mix", "Full song"),),
+        options=(
+            Option("style", "Style prompt", "longtext", "A heavy nu-metal track at 110 bpm with driving drums, distorted bass, palm-muted guitars, atmospheric synth pads and a male vocal", help="Genre, instruments, mood and voice, in plain words"),
+            SEED,
+            Option("max_seconds", "Longest length (s)", "float", 240.0, min=10, max=400, step=10, help="GroovaMusic decides where the song ends; this is the most it may run"),
+            Option("cot", "Score planning", "bool", False, help="GroovaMusic writes its own ABC score first and follows it (its --cot setting). Slower"),
+            Option("steps", "Sampling steps", "int", 40, min=4, max=200, advanced=True, help="Steps per audio patch in its flow head (its default is 40)"),
+            Option("cfg", "Prompt strength (CFG)", "float", 1.5, min=1.0, max=5.0, step=0.1, advanced=True, help="How closely it follows the style prompt and lyrics (its default is 1.5)"),
+            Option("reuse_wav", "Reuse this GroovaMusic song", "path", "", advanced=True, help="A GroovaMusic render from an earlier run, used instead of a new one"),
+        ),
+        models=("groovamusic-producer",),
+        default_model="groovamusic-producer",
+        task="text2music",
+    ),
+    StepType(
         "separate_vocal",
         "Separate the vocal",
         "Separate",
@@ -518,7 +538,8 @@ def _default_lyrics() -> str:
 
 
 def presets() -> list[dict[str, Any]]:
-    """Milestone 1c's two methods as flows, with the same defaults as `faw m1c`."""
+    """Milestone 1c's two methods as flows, with the same defaults as `faw m1c`, and flows built on them
+    (Stem Fission; GroovaMusic, which only experimental projects can run)."""
     lyr = _default_lyrics()
     flash_song = Flow.model_validate(
         {
@@ -583,10 +604,30 @@ def presets() -> list[dict[str, Any]]:
     stem_fission.description = "Like Flash song, carved, with Stem Fission v1-Large separating the vocal and carving the drums, bass and other out of the instrumental instead of ACE-Step's extract."
     stem_fission.node("vocal").model = "stem-fission-v1-large"
     stem_fission.node("carve").model = "stem-fission-v1-large"
+    groova = Flow.model_validate(
+        {
+            "name": "GroovaMusic song, Stem Fission",
+            "description": "Experimental (GroovaMusic's academic research licence): GroovaMusic sings and plays the whole song from a style prompt and the lyrics, and Stem Fission splits it into the vocal and the instrumental, with the vocal's reverb taken off. There is no MIDI master, so no carving or timing clean-up.",
+            "nodes": [
+                _n("lyrics", "lyrics", 0, 120, options={"text": lyr}),
+                _n("groova", "groova_song", 300, 120),
+                _n("vocal", "separate_vocal", 620, 120, model="stem-fission-v1-large"),
+                _n("dry", "dereverb_vocal", 920, 40),
+                _n("mix", "mix", 1220, 120),
+            ],
+            "edges": [
+                _e("lyrics", "lyrics", "groova", "lyrics"),
+                _e("groova", "song", "vocal", "mix"),
+                _e("vocal", "vocal", "dry", "vocal"),
+                _e("dry", "vocal", "mix", "vocal"),
+            ],
+        }
+    )
     return [
         {"id": "m1c-flash-song", "name": flash_song.name, "description": flash_song.description, "flow": flash_song.model_dump()},
         {"id": "m1c-guide-cover", "name": guide_cover.name, "description": guide_cover.description, "flow": guide_cover.model_dump()},
         {"id": "stem-fission", "name": stem_fission.name, "description": stem_fission.description, "flow": stem_fission.model_dump()},
+        {"id": "groova-stem-fission", "name": groova.name, "description": groova.description, "flow": groova.model_dump(), "experimental": True},
     ]
 
 

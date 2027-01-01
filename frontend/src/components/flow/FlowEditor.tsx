@@ -342,10 +342,10 @@ function Editor({ project, onModeChange, onError }: Props) {
         <div className="flow-toolbar">
           <select value="" onChange={(e) => open(e.target.value)} title="Open a preset or a flow saved in this project">
             <option value="">Open…</option>
-            <optgroup label="Presets (Milestone 1c methods)">
+            <optgroup label="Presets">
               {presets.map((p) => (
-                <option key={p.id} value={`preset:${p.id}`}>
-                  {p.name}
+                <option key={p.id} value={`preset:${p.id}`} title={p.description}>
+                  {p.experimental ? `${p.name} (experimental only)` : p.name}
                 </option>
               ))}
             </optgroup>

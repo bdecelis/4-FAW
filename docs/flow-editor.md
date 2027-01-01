@@ -24,6 +24,7 @@ The steps:
 | Write the song (MIDI master) | Lyrics (optional) | MIDI master | gpt-oss-20b, Devstral 24B or the rule-based planner |
 | Render guides | MIDI master | Stems | FluidSynth (the built-in synth if FluidSynth isn't set up) |
 | Flash song | MIDI master | Mix | ACE Music V1 Flash |
+| GroovaMusic song | Lyrics | Mix | GroovaMusic Producer (experimental projects only) |
 | Separate the vocal | Mix, MIDI master (optional) | Stem (vocal), Mix (instrumental) | Mel-Band RoFormer, Stem Fission v1-Large or v1-Small, DeFormer, ACE-Step extract |
 | Carve out instruments | Mix, MIDI master | Stems | ACE-Step extract, Stem Fission v1-Large or v1-Small, HTDemucs, DeFormer |
 | Remove the vocal's reverb | Stem (vocal) | Stem (dry vocal), Stem (reverb) | Stem Fission de-reverb |
@@ -35,7 +36,7 @@ Each step's main settings are on the step itself: the model, the seed, the cover
 
 ## Licence modes
 
-The model list comes from the model registry. Models that commercial projects can't use (DeFormer, which is non-commercial, and HTDemucs, whose licence is unclear) are greyed out until you switch the project to experimental with the menu at the top. A flow that uses one in a commercial project shows the problem and won't run. What a non-commercial model makes is not for music you sell, and the step's results say so.
+The model list comes from the model registry. Models that commercial projects can't use (DeFormer, which is non-commercial, GroovaMusic, whose licence allows academic research only, and HTDemucs, whose licence is unclear) are greyed out until you switch the project to experimental with the menu at the top. A flow that uses one in a commercial project shows the problem and won't run. What a non-commercial model makes is not for music you sell, and the step's results say so.
 
 ## Presets
 
@@ -44,8 +45,9 @@ The model list comes from the model registry. Models that commercial projects ca
 - **Flash song, carved:** Flash sings and plays the whole song from the MIDI master; the vocal is separated and the instruments are carved out of the rest, then cleaned up on the MIDI grid.
 - **MIDI guides + cover:** every instrument part is played from the MIDI master and restyled by ACE-Step's cover task, then mixed with Flash's separated vocal.
 - **Flash song, Stem Fission:** like the first, with Stem Fission v1-Large separating the vocal and carving the drums, bass and other out of the instrumental.
+- **GroovaMusic song, Stem Fission** (experimental only): GroovaMusic sings and plays the whole song from a style prompt and the lyrics, Stem Fission splits off the vocal, and its de-reverb dries it. GroovaMusic makes no MIDI master, so this flow has no carving or timing clean-up; its instrumental is the Separate the vocal step's second output.
 
-Stem Fission and HTDemucs give drums, bass and other, so guitars, synths and keys all start from the same "other" stem; the timing clean-up then turns each one down where its own part is silent. To take the reverb off the vocal, add **Remove the vocal's reverb** between **Separate the vocal** and **Timing clean-up**. Stem Fission's setup is in [getting-started-windows.md](getting-started-windows.md), step 7. Its **Separation quality** setting (side panel) trades speed for cleaner stems.
+Stem Fission and HTDemucs give drums, bass and other, so guitars, synths and keys all start from the same "other" stem; the timing clean-up then turns each one down where its own part is silent. To take the reverb off the vocal, add **Remove the vocal's reverb** between **Separate the vocal** and **Timing clean-up**. Stem Fission's setup is in [getting-started-windows.md](getting-started-windows.md), step 7, and GroovaMusic's in step 8. Its **Separation quality** setting (side panel) trades speed for cleaner stems.
 
 ## Graph and list
 

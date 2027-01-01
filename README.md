@@ -235,6 +235,7 @@ Settings come from environment variables, then from `faw.env` next to this READM
 | `FAW_SOUNDFONT` | empty | General MIDI `.sf2` file for FluidSynth; empty uses the built-in synth |
 | `FAW_AUDIOCPP_CLI` | empty | audio.cpp's `audiocpp_cli` program for separation (Milestone 1c); empty looks on the PATH |
 | `FAW_AUDIOCPP_BACKEND` | `best` | `cuda`, `vulkan`, `cpu`, `metal` or `best` |
+| `FAW_AUDIOCPP_CPU_FALLBACK` | `1` | When audio.cpp fails on the graphics card (out of memory, a driver crash), run it once more on the processor; `0` turns this off |
 | `FAW_AUDIOCPP_ARGS` | empty | Extra arguments passed to audio.cpp |
 | `FAW_VOCAL_SEPARATOR_MODEL` | empty | Mel-Band RoFormer model file or folder; empty means no vocal separator |
 | `FAW_VOCAL_SEPARATOR_FAMILY` | `mel_band_roformer` | audio.cpp family for a model folder |

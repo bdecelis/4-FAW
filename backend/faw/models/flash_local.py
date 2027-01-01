@@ -14,6 +14,8 @@ Music v1 Flash Community License (see the registry entry "ace-music-v1-flash").
 
 from __future__ import annotations
 
+import re
+
 import json
 import os
 import shutil
@@ -205,6 +207,20 @@ def run_runner(
     return res
 
 
+def _version(text: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", text.split("+")[0])[:3])
+
+
+def older_than(installed: str | None, wanted: str) -> bool:
+    """Whether an installed acemusic version is older than the one 4-FAW pins."""
+    if not installed:
+        return False
+    try:
+        return _version(installed) < _version(wanted)
+    except ValueError:
+        return False
+
+
 class LocalFlash:
     """Same interface as FlashModel (the service adapter), with Flash run by 4-FAW itself."""
 
@@ -235,6 +251,14 @@ class LocalFlash:
             return {"ok": False, "engine": self.ENGINE, "detail": str(e)}
         res["engine"] = self.ENGINE
         res["lm_backend"] = lm_backend_for(self.s)
+        from ..flash_setup import ACEMUSIC_VERSION
+
+        if older_than(res.get("acemusic"), ACEMUSIC_VERSION):
+            res["outdated"] = True
+            res["update_hint"] = (
+                f"Flash's code here is acemusic {res.get('acemusic')}; 4-FAW now uses {ACEMUSIC_VERSION.lstrip('v')}."
+                " Run `faw flash setup` again to update it (the models stay)."
+            )
         if res.get("missing_models"):
             res["detail"] = f"Model folders missing: {', '.join(res['missing_models'])}. Run `faw flash download --accept-licence`."
         elif res.get("torch") and not res.get("cuda"):
@@ -251,7 +275,14 @@ class LocalFlash:
         seed: int | None = None,
         parts: Any = None,  # used only by the mock
         progress: Progress | None = None,
+        style: Any = None,
     ) -> GenResult:
+        if style is not None:
+            # A style clip lives in ACE Music's library, which only the app or service keeps.
+            raise FlashError(
+                "Taking the style from a song needs the ACE Music app or service (0.4.4 or newer) with its audio encoder;"
+                " the built-in engine can't do it. Start the service and set FAW_FLASH_ENGINE=service for this run."
+            )
         body: dict[str, Any] = {
             "caption": caption[:1000],
             "lyrics": lyrics,

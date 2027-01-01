@@ -89,6 +89,12 @@ When you edit `song.mid` in a DAW, keep one track per part, named as it was (dru
 
 Other options: `--no-lock` and `--no-gate` turn off the timing check and the muting, `--strengths 0.5,0.7` tries more cover strengths, `--seed` changes the take, and `--mode experimental` allows models whose licence is unclear.
 
+### Another tempo for the same song
+
+`faw retime RUN\score\song.mid --bpm 148` writes a copy of a MIDI master at another tempo. The melody keeps its pace, as in ACE Music 0.4.4's covers: at double the tempo its notes are counted twice as long, so it isn't sung twice as fast, and the arranger writes the drums, bass and chord parts again for the new tempo (`--keep-parts` stretches your own parts instead). Then `faw m1c --midi` with the new file renders it. In the flow editor this is the **Change the tempo** step.
+
+A song without lyrics now goes to Flash with its melody voice named like an instrument, because Flash often sang a voice named "Vocal" even with no words.
+
 ## Where the results go
 
 ```

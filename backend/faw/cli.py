@@ -241,6 +241,12 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--stems", action="store_true", help="Use the multi-stem separator (FAW_STEM_SEPARATOR_MODEL) instead")
     sp.add_argument("--stem-separator", choices=["htdemucs", "htdemucs_6stems", "deformer", "stem-fission"], help="With --stems: which separator (deformer is non-commercial)")
 
+    rt = sub.add_parser("retime", help="Play a MIDI master at another tempo; the melody keeps its pace (74 BPM becomes 148 without being sung twice as fast)")
+    rt.add_argument("midi", help="A MIDI master (score/song.mid from a run, or one edited in a DAW)")
+    rt.add_argument("--bpm", type=float, required=True, help="The new tempo, 30 to 300")
+    rt.add_argument("--keep-parts", action="store_true", help="Stretch every part as written instead of writing the drums, bass and chord parts again")
+    rt.add_argument("--out", default="", help="Where to write the new MIDI master (default: next to the input, with the tempo in its name)")
+
     fl = sub.add_parser("flash", help="Set up and check the built-in ACE Music Flash engine (no ACE Music app needed)")
     fsub = fl.add_subparsers(dest="flash_cmd", required=True)
     fs = fsub.add_parser("setup", help="Make Flash's Python environment and install its code and PyTorch")
@@ -249,6 +255,7 @@ def main(argv: list[str] | None = None) -> int:
     fs.add_argument("--cpu", action="store_true", help="Install the CPU build of PyTorch (works, but very slow)")
     fs.add_argument("--no-uv", action="store_true", help="Don't use uv even if it is installed")
     fs.add_argument("--dry-run", action="store_true", help="Show the commands without running them")
+    fs.add_argument("--version", dest="acemusic_version", default=None, help="The acemusic release to install, such as v0.2.2 (default: the one 4-FAW pins)")
     fd = fsub.add_parser("download", help="Download the Flash model folders (about 13 GB) from Hugging Face")
     fd.add_argument("--accept-licence", "--accept-license", action="store_true", dest="accept_licence", help="You have read and accept the ACE Music v1 Flash Community License")
     fd.add_argument("--revision", help="A Hugging Face revision to pin (default: main)")
@@ -340,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.flash_cmd == "setup":
             return flash_setup.setup(
-                settings, python=args.python, torch_index=args.torch_index_url, cpu=args.cpu, no_uv=args.no_uv, dry_run=args.dry_run
+                settings, python=args.python, torch_index=args.torch_index_url, cpu=args.cpu, no_uv=args.no_uv, dry_run=args.dry_run, version=args.acemusic_version
             )
         if args.flash_cmd == "download":
             return flash_setup.download(settings, accept_licence=args.accept_licence, revision=args.revision, dry_run=args.dry_run)
@@ -519,6 +526,29 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "flow":
         return _flow_command(args, settings)
+
+    if args.cmd == "retime":
+        from pathlib import Path
+
+        from .midi import read_midi, score_from_midi, write_song_midi
+        from .retime import RetimeError, retime
+
+        src = Path(args.midi)
+        if not src.is_file():
+            print(f"No MIDI file at {src}")
+            return 1
+        score, parts = score_from_midi(read_midi(src), "")
+        try:
+            res = retime(score, parts, args.bpm, rewrite_parts=not args.keep_parts)
+        except RetimeError as e:
+            print(e)
+            return 1
+        dest = Path(args.out) if args.out else src.with_name(f"{src.stem}-{res.bpm:g}bpm.mid")
+        write_song_midi(dest, res.score, res.parts)
+        print(f"{src.name}: {res.old_bpm:g} BPM -> {res.bpm:g} BPM, {res.score.bars} bars. Written to {dest}")
+        for n in res.notes:
+            print(f"- {n}")
+        return 0
 
     if args.cmd == "separate":
         from pathlib import Path

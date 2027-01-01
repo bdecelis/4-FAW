@@ -40,6 +40,8 @@ faw flash download --accept-licence     # read the licence it shows first
 faw flash check
 ```
 
+If you set Flash up before January 2027, run `faw flash setup` once more: it updates Flash's code to acemusic 0.4.4 in the same environment and keeps the models (`faw flash check` says when this is due).
+
 `faw flash setup` now also installs the speed-ups (below). If you set Flash up before they existed, add them to the environment you have:
 
 ```powershell
@@ -58,6 +60,8 @@ faw settings set AUDIOCPP_CLI "E:\AI\audiocpp\audiocpp_cli.exe"
 faw settings set VOCAL_SEPARATOR_MODEL "E:\AI\audiocpp\models\mel-band-roformer-q8_0.gguf"
 faw check --separator
 ```
+
+With an NVIDIA card, use audio.cpp's CUDA build. With an AMD or Intel card that has 3 GB or more of its own memory, use its Vulkan build and `faw settings set AUDIOCPP_BACKEND vulkan`. If a separation fails on the graphics card (out of memory, a driver crash), 4-FAW runs it once more on the processor and says so in the report; `faw settings set AUDIOCPP_CPU_FALLBACK 0` turns that off.
 
 ### 6. DeFormer (optional, experimental, non-commercial)
 
@@ -113,7 +117,7 @@ Stem Fission starts, separates and exits for each song, so it only holds GPU mem
 
 ### 8. Ollama (optional)
 
-The planner asks a local language model for the song's score. Without Ollama it uses its rule-based score, which Milestone 1c is built around anyway. If you want it, install Ollama from ollama.com and run `ollama pull gpt-oss:20b`. `faw start` starts it when it isn't running.
+The planner asks a local language model for the song's score. Without Ollama it uses its rule-based score, which Milestone 1c is built around anyway. If you want it, install Ollama from ollama.com and run `ollama pull gpt-oss:20b`. `faw start` starts it when it isn't running. After it writes the score, 4-FAW waits (up to 30 seconds) until Ollama has taken the model off the graphics card, so Flash doesn't have to share the card with it.
 
 ## Each time: run a test
 

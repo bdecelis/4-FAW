@@ -73,6 +73,11 @@ def _stemfission_home() -> Path:
     return Path(home).resolve() if home else Path(_env("DATA_DIR", "./data")).resolve() / "stemfission"
 
 
+def _groova_home() -> Path:
+    home = _env("GROOVA_HOME", "")
+    return Path(home).resolve() if home else Path(_env("DATA_DIR", "./data")).resolve() / "groova"
+
+
 def _deformer_home() -> Path:
     home = _env("DEFORMER_HOME", "")
     return Path(home).resolve() if home else Path(_env("DATA_DIR", "./data")).resolve() / "deformer"
@@ -163,6 +168,14 @@ class Settings:
     stemfission_model: str = field(default_factory=lambda: _env("STEMFISSION_MODEL", "v1-Large"))
     stemfission_quality: str = field(default_factory=lambda: _env("STEMFISSION_QUALITY", ""))
     stemfission_device: str = field(default_factory=lambda: _env("STEMFISSION_DEVICE", "cuda"))
+
+    # GroovaMusic Producer (academic research licence, experimental projects only): a song
+    # generator in its own environment made by `faw groova setup`. It loads, makes one song
+    # and exits, so it only holds GPU memory while it runs.
+    groova_home: Path = field(default_factory=lambda: _groova_home())
+    groova_device: str = field(default_factory=lambda: _env("GROOVA_DEVICE", "cuda"))
+    groova_backend: str = field(default_factory=lambda: _env("GROOVA_BACKEND", "native"))
+    groova_compile: str = field(default_factory=lambda: _env("GROOVA_COMPILE", "auto"))
 
     sample_rate: int = 48000
 

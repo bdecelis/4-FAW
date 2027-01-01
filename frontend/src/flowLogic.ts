@@ -123,6 +123,8 @@ export interface Preset {
   name: string;
   description: string;
   flow: FlowDoc;
+  /** Uses a model only experimental projects may run (for example GroovaMusic). */
+  experimental?: boolean;
 }
 
 export interface SavedFlow {

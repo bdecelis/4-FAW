@@ -1,4 +1,4 @@
-"""Command line: `faw serve`, `faw check`, `faw plan`, `faw m1`, `faw m1b`, `faw m1c`, `faw flow`, `faw separate`, `faw flash`, `faw deformer`, `faw stemfission`."""
+"""Command line: `faw serve`, `faw check`, `faw plan`, `faw m1`, `faw m1b`, `faw m1c`, `faw flow`, `faw separate`, `faw flash`, `faw deformer`, `faw stemfission`, `faw groova`."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 from dataclasses import replace
+from pathlib import Path
 
 from .config import get_settings
 
@@ -286,6 +287,29 @@ def main(argv: list[str] | None = None) -> int:
     sfc = sfsub.add_parser("check", help="Show whether Stem Fission is ready")
     sfc.add_argument("--model", default=None, choices=["v1-Large", "v1-Small", "dereverb-v1-Large"], help="Which model to check (default: FAW_STEMFISSION_MODEL)")
 
+    gr = sub.add_parser("groova", help="Set up GroovaMusic, an experimental song generator (academic research licence only)")
+    grsub = gr.add_subparsers(dest="groova_cmd", required=True)
+    grs = grsub.add_parser("setup", help="Make GroovaMusic's Python environment and download its code")
+    grs.add_argument("--python", help="A Python 3.12 or newer to build the environment with (default: uv, else the newest found)")
+    grs.add_argument("--torch-index-url", help="Install PyTorch 2.9.1 from this index instead of the CUDA 12.8 one")
+    grs.add_argument("--no-uv", action="store_true", help="Don't use uv even if it is installed")
+    grs.add_argument("--linux-extras", action="store_true", help="Linux: also install FlashAttention 2 and SGLang for the faster sglang backend")
+    grs.add_argument("--dry-run", action="store_true", help="Show the commands without running them")
+    grd = grsub.add_parser("download", help="Download the GroovaMusic Producer weights from Hugging Face")
+    grd.add_argument("--accept-licence", action="store_true", help="Confirm you have read and accepted the GroovaMusic Academic Research License")
+    grd.add_argument("--revision", help="A Hugging Face commit to download instead of the latest")
+    grd.add_argument("--dry-run", action="store_true")
+    grsub.add_parser("check", help="Show whether GroovaMusic is ready")
+    grg = grsub.add_parser("song", help="Make one song with GroovaMusic (experimental; not for music you sell or release)")
+    grg.add_argument("--style", required=True, help="Genre, instruments, mood and voice, in plain words")
+    grg.add_argument("--lyrics-file", required=True, help="A UTF-8 text file with [Verse] / [Chorus] tags")
+    grg.add_argument("--out", default="groova-song.wav", help="Where to write the song (default: groova-song.wav)")
+    grg.add_argument("--seed", type=int, default=1234)
+    grg.add_argument("--max-seconds", type=float, default=240, help="The longest the song may run (default 240, at most 400)")
+    grg.add_argument("--cot", action="store_true", help="Let GroovaMusic write its own ABC score first (slower)")
+    grg.add_argument("--steps", type=int, default=40, help="Sampling steps per audio patch (default 40)")
+    grg.add_argument("--cfg", type=float, default=1.5, help="Prompt strength (default 1.5)")
+
     st = sub.add_parser("start", help="Start what a real run needs (ACE-Step, Ollama, the Flash service if used) and wait until it answers")
     st.add_argument("--wait", type=float, default=900, help="Longest wait in seconds (default 900)")
     st.add_argument("--dry-run", action="store_true", help="Show what would be started")
@@ -379,6 +403,41 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(res, indent=2))
         return 0 if res["ok"] else 1
 
+    if args.cmd == "groova":
+        from . import groova
+
+        if args.groova_cmd == "setup":
+            return groova.setup(settings, python=args.python, torch_index=args.torch_index_url, no_uv=args.no_uv, linux_extras=args.linux_extras, dry_run=args.dry_run)
+        if args.groova_cmd == "download":
+            return groova.download(groova.find_groova(settings) or settings, accept_licence=args.accept_licence, revision=args.revision, dry_run=args.dry_run)
+        gen = groova.GroovaGenerator.from_settings(settings)
+        if args.groova_cmd == "check":
+            res = gen.check()
+            print(json.dumps(res, indent=2))
+            return 0 if res["ok"] else 1
+        chk = gen.check()
+        if not chk["ok"]:
+            print(chk["error"])
+            return 1
+        if not 10 <= args.max_seconds <= 400:
+            print("--max-seconds must be between 10 and 400.")
+            return 2
+        print("GroovaMusic is under an academic research licence: what it makes is not for music you sell or release,\nand it must not be used to train other AI models. Making the song (this can take several minutes)...")
+        lyrics = Path(args.lyrics_file).read_text(encoding="utf-8")
+        try:
+            res = gen.generate(args.style, lyrics, seed=args.seed, max_seconds=args.max_seconds, cot=args.cot, steps=args.steps, cfg=args.cfg)
+        except groova.GroovaError as e:
+            print(e)
+            return 1
+        from . import audio as au
+
+        out = Path(args.out)
+        au.write_wav(out, res.audio, groova.SR)
+        if res.abc:
+            out.with_suffix(".abc").write_text(res.abc, encoding="utf-8")
+        print(json.dumps({"song": str(out), **res.info}, indent=2))
+        return 0
+
     if args.cmd in ("start", "stop", "status", "run", "settings"):
         from . import launcher
 
@@ -461,8 +520,6 @@ def main(argv: list[str] | None = None) -> int:
         return _run_experiment(runner, opts)
 
     if args.cmd == "m1c":
-        from pathlib import Path
-
         from .experiments_m1c import DEFAULT_DESCRIPTION as M1C_DESCRIPTION
         from .experiments_m1c import DEFAULT_LYRICS as M1C_LYRICS
         from .experiments_m1c import M1cOptions, M1cRunner
@@ -521,8 +578,6 @@ def main(argv: list[str] | None = None) -> int:
         return _flow_command(args, settings)
 
     if args.cmd == "separate":
-        from pathlib import Path
-
         from . import audio as au
         from .separate import SeparatorError, get_separators
 

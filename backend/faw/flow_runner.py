@@ -188,6 +188,7 @@ class FlowRunner:
         planner: Any = None,
         flash_factory: Callable[[Any], Any] | None = None,
         separator_factory: Callable[[str, str], Any] | None = None,
+        groova_factory: Callable[[], Any] | None = None,
         cache_dir: Path | None = None,
     ):
         from .models import get_music_model
@@ -199,6 +200,7 @@ class FlowRunner:
         self.planner = planner or Planner(settings)
         self._flash_factory = flash_factory
         self._separator_factory = separator_factory
+        self._groova_factory = groova_factory
         self.cache = FlowCache(cache_dir or Path(settings.data_dir) / "flow-cache")
         self.work = self.cache.root / "_work"
 
@@ -420,6 +422,47 @@ class FlowRunner:
                     pass
         info = {k: v for k, v in res.info.items() if isinstance(v, (str, int, float, bool))}
         return Outputs({"song": au.fit_length(res.audio, grid.length)}, [], {"seed": res.seed, **info})
+
+    def _groova(self) -> Any:
+        if self._groova_factory is not None:
+            return self._groova_factory()
+        from .groova import GroovaGenerator
+
+        gen = GroovaGenerator.from_settings(self.s)
+        chk = gen.check()
+        if not chk.get("ok"):
+            raise StepError(f"{chk.get('error', 'GroovaMusic is not set up')} See docs/getting-started-windows.md (GroovaMusic).")
+        return gen
+
+    def _step_groova_song(self, inputs, opts, model_id, mode, progress) -> Outputs:
+        from .groova import GroovaError
+
+        lyrics = inputs.get("lyrics") or ""
+        notes = ["GroovaMusic's licence allows non-commercial academic research only: not for production use, and its outputs must not train other AI models."]
+        if opts["reuse_wav"]:
+            src = Path(opts["reuse_wav"])
+            if not src.is_file():
+                raise StepError(f"No GroovaMusic song at {src}")
+            return Outputs({"song": au.read_audio(src, SR)}, notes + [f"Reused {src.name}; GroovaMusic didn't render again."])
+        if not lyrics.strip():
+            raise StepError("GroovaMusic needs lyrics: connect a Lyrics step with [Verse] / [Chorus] tags.")
+        if self.backend == "mock" and self._groova_factory is None:
+            # Test mode: ACE-Step's stand-in synth plays a short song instead.
+            grid = Grid(bpm=110, beats_per_bar=4, bars=8, sample_rate=SR, key="E minor")
+            res = self.model.generate(GenRequest("text2music", opts["style"][:512], grid, seed=opts["seed"]), None)
+            return Outputs({"song": au.fit_length(res.audio, grid.length)}, notes, {"seed": opts["seed"]})
+        gen = self._groova()
+        progress(0.05, "loading GroovaMusic (it makes the whole song before it reports back)")
+        try:
+            res = gen.generate(opts["style"], lyrics, seed=opts["seed"], max_seconds=opts["max_seconds"], cot=opts["cot"], steps=opts["steps"], cfg=opts["cfg"])
+        except GroovaError as e:
+            raise StepError(str(e)) from e
+        info = {k: v for k, v in res.info.items() if isinstance(v, (str, int, float, bool))}
+        if res.abc:
+            info["abc"] = res.abc[:4000]
+        if info.get("peak_gpu_gb"):
+            notes.append(f"GroovaMusic used up to {info['peak_gpu_gb']} GB of GPU memory.")
+        return Outputs({"song": res.audio}, notes, {"seed": opts["seed"], **info})
 
     def _separator(self, model_id: str, role: str, quality: str = "default") -> Any:
         """The separator for a model id, or a StepError that says what to set up."""

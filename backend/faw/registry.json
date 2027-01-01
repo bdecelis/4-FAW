@@ -271,6 +271,26 @@
       "checksum": null,
       "adapter": "stemfission",
       "notes": "Takes the reverb off an isolated vocal, giving a dry vocal and the reverb. Licence read from the repository's LICENSE file and README on 30 Dec 2026. The training data isn't stated: check it before selling music made with its stems."
+    },
+    {
+      "id": "groovamusic-producer",
+      "name": "GroovaMusic Producer",
+      "kind": "music",
+      "tasks": ["text2music"],
+      "licence": "GroovaMusic Academic Research License (code and weights, per the LICENSE.txt and README of inclusionAI/GroovaMusic and its Hugging Face model card): non-commercial academic research only",
+      "tier": "non_commercial",
+      "conditions": [
+        "Experimental projects only",
+        "Academic research only: no commercial use, no production use or routine operational workflow, not offered to others as a music service",
+        "What it makes is not for sale or release",
+        "Its outputs must not be used to train, fine-tune or distil other AI models"
+      ],
+      "training_data": "Not stated",
+      "hardware": "CUDA GPU only. No figure published; about 2.2 billion parameters at bf16 (about 5 GB of weights), 8 to 10 GB per run estimated by 4-FAW",
+      "source": "https://github.com/inclusionAI/GroovaMusic",
+      "checksum": null,
+      "adapter": "groova",
+      "notes": "Makes a whole sung song (48 kHz stereo mix) from a style prompt and structured lyrics; optionally writes its own ABC score first. Takes no MIDI or score from 4-FAW. Licence read from the repository's LICENSE.txt (commit 93e17df) and the model card on 1 Jan 2027."
     }
   ]
 }

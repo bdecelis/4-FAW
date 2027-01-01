@@ -111,7 +111,36 @@ Stem Fission is Meta's separator: it splits a song into vocals, drums, bass and 
 
 Stem Fission starts, separates and exits for each song, so it only holds GPU memory while it runs. On a 16 GB card it can still run out of memory while ACE-Step's server is running; the step then says so, and you can pick v1-Small or run `faw stop` first. To use it in `faw m1c` instead of HTDemucs: `faw m1c --stem-separator stem-fission`.
 
-### 8. Ollama (optional)
+### 8. GroovaMusic (optional, experimental, academic research only)
+
+GroovaMusic Producer (Ant Group) makes a whole sung song, as one 48 kHz stereo mix, from a style prompt and your lyrics. It's a song generator like Flash, not a separator; a separator after it (Stem Fission, step 7) gives the vocal and the instrumental. It takes no MIDI master, so its song won't follow 4-FAW's chords or melody; its **Score planning** setting has it write an ABC score of its own first.
+
+Its code and weights are under the **GroovaMusic Academic Research License**: non-commercial academic research only. The licence prohibits commercial use, production use or use in a routine operational workflow, offering it to others as a music service, and using what it makes to train other AI models. So 4-FAW only lets experimental projects use it, and what it makes is not for music you sell or release. Whether your own use counts as research is for you to decide after reading [the licence](https://github.com/inclusionAI/GroovaMusic/blob/93e17df9332a83ea4ce8ccafe55381a8af42f783/LICENSE.txt). Its training data isn't stated.
+
+1. Set up its own environment (about 3 GB, mostly PyTorch 2.9.1, the version GroovaMusic pins). This also downloads GroovaMusic's code and tries to install Triton for Windows, which makes it faster; if Triton fails, it still runs.
+
+   ```powershell
+   faw groova setup
+   ```
+
+2. Download the Producer weights (about 5 GB; the model card gives no sizes). It shows the licence terms first and downloads only with `--accept-licence`:
+
+   ```powershell
+   faw groova download --accept-licence
+   ```
+
+3. Check it, then try one song without the app:
+
+   ```powershell
+   faw groova check
+   faw groova song --style "Moody synth-pop, female vocal, 100 bpm" --lyrics-file my-lyrics.txt --out groova-test.wav
+   ```
+
+In the flow editor it's the step **GroovaMusic song** (Render group), and the preset **GroovaMusic song, Stem Fission** (experimental only) chains it with Stem Fission's vocal split and de-reverb. Switch the project to **Experimental** first.
+
+**GPU memory.** GroovaMusic doesn't publish a figure. It's about 2.2 billion parameters (about 5 GB of weights), and 4-FAW's estimate for a run is 8 to 10 GB. It starts, makes the song and exits, so it only holds memory while it runs, and each run notes how much it used at its peak. On a 16 GB card it probably won't fit beside ACE-Step's server and Flash at once, so before a GroovaMusic run: keep **Free the GPU afterwards** on in any Flash step, and run `faw stop` if ACE-Step's server is running and the step runs out of memory. Without Triton, GroovaMusic runs uncompiled, which is slower; `FAW_GROOVA_COMPILE=off` forces that if compiling fails.
+
+### 9. Ollama (optional)
 
 The planner asks a local language model for the song's score. Without Ollama it uses its rule-based score, which Milestone 1c is built around anyway. If you want it, install Ollama from ollama.com and run `ollama pull gpt-oss:20b`. `faw start` starts it when it isn't running.
 
@@ -168,7 +197,7 @@ cd ..
 3. Pick a preset under **Open…**, change what you like, and press **Run**. The Jobs panel on the right shows progress; each step shows **running**, **done**, **kept** or **failed**.
 4. Press **Save** to keep the flow in the project.
 
-To run DeFormer or HTDemucs in a flow, switch the project to **Experimental** with the menu at the top of the flow editor first. Stem Fission runs in commercial projects too; the preset **Flash song, Stem Fission** uses it for the vocal and the instruments (set it up first, step 7).
+To run DeFormer or HTDemucs in a flow, switch the project to **Experimental** with the menu at the top of the flow editor first. Stem Fission runs in commercial projects too; the preset **Flash song, Stem Fission** uses it for the vocal and the instruments (set it up first, step 7). GroovaMusic (step 8) runs only in experimental projects.
 
 If you'd rather not use the browser, `faw run flow run m1c-flash-song` runs a preset from the terminal (see [flow-editor.md](flow-editor.md), "Without the browser").
 
@@ -197,4 +226,6 @@ These are Flash's measurements, not 4-FAW's. If a faster runtime fails on your c
 - **DeFormer download refused:** accept the form on its Hugging Face page and run the `hf.exe auth login` step again.
 - **The Flow editor button is missing, or the screen is blank:** the UI wasn't rebuilt after pulling. Run the "Once, after pulling the flow editor" steps above.
 - **A Stem Fission step says the GPU ran out of memory:** pick Stem Fission v1-Small in that step, or run `faw stop` to stop ACE-Step, and press Run again.
+- **A GroovaMusic step says the GPU ran out of memory:** run `faw stop` to stop ACE-Step, make sure no Flash step before it has **Free the GPU afterwards** turned off, or lower **Longest length**, and press Run again.
+- **A GroovaMusic step fails while compiling (a Triton or Inductor error):** run `faw settings set GROOVA_COMPILE off` and press Run again; it then runs uncompiled.
 - **A flow step fails at once:** its message says what isn't set up (for example the vocal separator's model path, or ACE-Step not running). Fix that and press Run again; the steps that worked are kept.

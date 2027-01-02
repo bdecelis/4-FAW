@@ -133,6 +133,24 @@
       "adapter": "mock"
     },
     {
+      "id": "faw-edit",
+      "name": "Built-in take editing (comps and bar splices)",
+      "kind": "editor",
+      "tasks": [
+        "comp",
+        "splice"
+      ],
+      "licence": "Apache 2.0 (this repository)",
+      "tier": "open",
+      "conditions": [],
+      "training_data": "Not a trained model",
+      "hardware": "CPU",
+      "source": "this repository",
+      "checksum": null,
+      "adapter": null,
+      "notes": "Cuts and joins takes that already exist. A comp keeps the models of its source takes in its recipe, and the licence audit checks those."
+    },
+    {
       "id": "rule-planner",
       "name": "Built-in rule-based planner",
       "kind": "language",

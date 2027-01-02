@@ -18,6 +18,7 @@ from typing import Any, Callable
 import numpy as np
 
 from . import audio as au
+from . import takes as tk_edit
 from .models.base import ACE_TRACKS, GenRequest, GenResult, MusicModel
 from .planner import ArrangementPlan, PlannedStem
 from .project_store import Project
@@ -272,3 +273,76 @@ class StemBuilder:
         built = self.make_stem(stem, plan, seed=seed, method="layered", parent_take_id=old_take, progress=progress)
         return built.take_id
 
+    # -- change only some bars ------------------------------------------------------
+    def retake_bars(
+        self,
+        track_id: str,
+        start_bar: int,
+        end_bar: int,
+        *,
+        prompt: str | None = None,
+        seed: int | None = None,
+        crossfade_ms: float = 20.0,
+        progress: Progress = _noop,
+    ) -> str:
+        """Make a new take that changes only bars [start_bar, end_bar) of the track's active
+        take, with ACE-Step's repaint task. The bars outside the range are copied back from
+        the old take exactly, joined with short crossfades, so only the chosen bars change.
+        The new take becomes active; the old one is kept. (The idea comes from Composer's
+        "change only some bars".)"""
+        project = self.project
+        grid = project.grid()
+        if not (0 <= start_bar < end_bar <= grid.bars):
+            raise ValueError(f"Choose bars inside the song: 1 to {grid.bars}")
+        track = project.track(track_id)
+        old_take = track["active_take_id"]
+        if not old_take:
+            raise ValueError("This track has no audio yet, so there are no bars to change")
+        old = project.take(old_take)
+        src = project.load_audio(old["audio_hash"])
+        stem_prompt = prompt
+        lyrics = ""
+        if old["recipe_id"]:
+            old_recipe = project.recipe(old["recipe_id"])
+            lyrics = old_recipe["lyrics"]
+            if stem_prompt is None:
+                stem_prompt = old_recipe["prompt"]
+        plan_data = project.info()["plan"]
+        caption = stem_prompt or track["name"]
+        if plan_data:
+            plan = ArrangementPlan.model_validate(plan_data)
+            stem = next((s for s in plan.stems if s.name == track["name"]), None)
+            if stem is not None:
+                caption = stem_caption(stem.model_copy(update={"prompt": stem_prompt or stem.prompt}), plan)
+        role = track["role"] if track["role"] in ACE_TRACKS else None
+        a_s, b_s = start_bar * grid.seconds_per_bar, end_bar * grid.seconds_per_bar
+        req = GenRequest("repaint", caption[:512], grid, track=role, src_audio=src, lyrics=lyrics, seed=seed, repaint_s=(a_s, b_s))
+        result = self._run(req, progress)
+        new = au.fit_length(result.audio, grid.length)
+        fade = int(round(crossfade_ms / 1000 * grid.sample_rate))
+        a, b = grid.bar_to_sample(start_bar), grid.bar_to_sample(end_bar)
+        boundaries = [x for x in (a, b) if 0 < x < grid.length]
+        pieces = ([src] if a > 0 else []) + [new] + ([src] if b < grid.length else [])
+        y = tk_edit.splice(pieces, boundaries, fade) if len(pieces) > 1 else new
+        ctx, models = tk_edit.source_context(project, [old_take], track_id)
+        rid = project.add_recipe(
+            task="repaint",
+            method="bar_retake",
+            model_id=result.model_id,
+            prompt=stem_prompt or track["name"],
+            instruction=req.instruction,
+            lyrics=lyrics,
+            seed=result.seed,
+            settings={
+                **result.settings,
+                "info": result.info,
+                "caption": caption,
+                "crossfade_ms": crossfade_ms,
+                "source_take_ids": [old_take],
+                "source_model_ids": models,
+            },
+            bar_range=(start_bar, end_bar),
+            context_take_ids=ctx,
+        )
+        label = f"bars {start_bar + 1}-{end_bar} retake" if end_bar - start_bar > 1 else f"bar {start_bar + 1} retake"
+        return project.add_take(track_id, y, recipe_id=rid, parent_take_id=old_take, label=label)

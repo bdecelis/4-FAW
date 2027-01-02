@@ -58,6 +58,15 @@ These commands work the same in Windows PowerShell, one line at a time, apart fr
 
 In this test mode the "stems" are simple synthesised parts on the grid. They prove the app works end to end; they are not music to judge.
 
+## Takes, comps and going back
+
+- **Match take loudness** (transport bar, on by default) plays every take at its track's first take's loudness, so switching takes compares the sound.
+- **Comp** (on a track with two or more takes) shows the takes below each other. Click or drag across bars to pick the best take for each, then save the comp as a new take.
+- **Retake bars:** drag across bars on a track to make a new take that changes only those bars (ACE-Step repaint, the rest copied back exactly).
+- **Go back** (right-hand panel) returns the song to how it was before any of the last 50 requests, and going back can be undone.
+
+[docs/takes-and-history.md](docs/takes-and-history.md) explains each one. The ideas come from [Composer](https://github.com/newyorkcompute/composer) (MIT); the code is our own.
+
 ## Run it with the real models on your NVIDIA PC
 
 The reference machine is a PC with an NVIDIA GPU of 16 GB or more. Three programs run side by side: ACE-Step 1.5 (music), Ollama (language model) and this app.
@@ -263,5 +272,5 @@ This code is Apache 2.0. Each model has its own licence, recorded in `backend/fa
 ## Not in this pull request
 
 - Stable Audio 3 adapter. Seed option B (an instrument-only prompt for the first stem) uses ACE-Step's text-to-music as a stand-in for now.
-- Repainting a bar range from the UI, alternate-take auditioning in context (Milestone 2).
+- Understanding an imported sample (tempo, key, chords, bass notes, drum pattern) and humming a part. See the end of [docs/takes-and-history.md](docs/takes-and-history.md).
 - Describable Faust effects (Milestone 3), audio import with separation (Milestone 4), export and the provenance file (Milestone 5).

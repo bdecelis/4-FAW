@@ -107,3 +107,21 @@ h3 { font-size: 14px; margin: 0 0 8px; }
 .m1-result td, .m1-result th { text-align: left; padding: 3px; border-top: 1px solid var(--line); }
 .m1-result tr.lean td { color: var(--ok); }
 .m1-result .links { display: flex; flex-direction: column; gap: 4px; }
+
+/* Bar selection, retakes and comping */
+.playhead { bottom: 0; }
+.lane { cursor: crosshair; user-select: none; }
+.bar-sel { position: absolute; top: 0; bottom: 0; background: #4f8cff33; border-left: 1px solid var(--accent); border-right: 1px solid var(--accent); }
+.bar-sel-tools { position: absolute; top: 2px; left: 2px; display: flex; gap: 4px; z-index: 3; }
+.bar-sel-tools button { font-size: 12px; padding: 1px 6px; background: var(--panel-2); }
+.take-pop form.retake { align-items: center; }
+.take-pop form.retake input { flex: 0 0 56px; width: 56px; }
+.comp-panel { border-bottom: 1px solid var(--line); background: #191b21; }
+.comp-row { display: flex; border-top: 1px solid #262a33; }
+.comp-head { flex-shrink: 0; display: flex; gap: 6px; align-items: center; padding: 0 8px; border-right: 1px solid var(--line); overflow: hidden; }
+.comp-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.comp-lane { position: relative; padding: 4px 0; cursor: pointer; user-select: none; }
+.comp-cell { position: absolute; top: 2px; bottom: 2px; background: #6fcf9740; border: 1px solid var(--ok); border-radius: 3px; pointer-events: none; }
+.comp-actions { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-top: 1px solid #262a33; }
+.history .history-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+

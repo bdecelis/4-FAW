@@ -22,6 +22,7 @@ from .pipeline import SEED_OPTIONS, StemBuilder
 from .planner import ArrangementPlan, Planner
 from .project_store import Project, ProjectStore
 from .registry import MODES, LicenceError, Registry
+from .takes import comp_takes
 
 
 class NewProject(BaseModel):
@@ -71,6 +72,21 @@ class RegenerateRequest(BaseModel):
     seed: int | None = None
 
 
+class RetakeRequest(BaseModel):
+    # Bars counted from 0; end_bar is not included (bars 0-4 = the first four bars).
+    start_bar: int = Field(ge=0)
+    end_bar: int = Field(ge=1)
+    prompt: str | None = None
+    seed: int | None = None
+
+
+class CompRequest(BaseModel):
+    # One take id per bar of the song.
+    bar_takes: list[str] = Field(min_length=1, max_length=512)
+    crossfade_ms: float = Field(default=10.0, ge=0, le=200)
+    match_loudness: bool = True
+
+
 class M1Request(BaseModel):
     description: str = "dusty 90 bpm boom bap with Rhodes and upright bass"
     bars: int = Field(default=8, ge=4, le=64)
@@ -117,6 +133,19 @@ def create_app(
 
     def has_audio(p: Project) -> bool:
         return any(p.takes(t["id"]) for t in p.tracks())
+
+    # -- history: the song is saved as it was before each request ---------------------
+    def remembered(p: Project, label: str, fn: Any) -> Any:
+        """Run fn() after saving the song's state under label, so the user can go back to
+        before this request. A request that changed nothing leaves no entry."""
+        hid = p.save_state(label)
+        try:
+            return fn()
+        finally:
+            p.drop_state_if_unchanged(hid)
+
+    def busy(pid: str) -> bool:
+        return any(j.project_id == pid and j.status in ("queued", "running") for j in queue.list())
 
     # -- status --------------------------------------------------------------------
     @app.get("/api/health")
@@ -169,6 +198,9 @@ def create_app(
         p = open_project(pid)
 
         def run(progress: Any) -> dict[str, Any]:
+            return remembered(p, "Plan the arrangement", lambda: plan_now(progress))
+
+        def plan_now(progress: Any) -> dict[str, Any]:
             info = p.info()
             free = body.let_planner_choose_grid and not has_audio(p)
             progress(0.1, "Planning the arrangement")
@@ -198,7 +230,7 @@ def create_app(
         }
         if grid_changes and has_audio(p):
             raise HTTPException(409, f"The project already has audio, so tempo, key, metre and length are fixed: {grid_changes}")
-        p.update(plan=plan.model_dump(), sections=[s.model_dump() for s in plan.sections], **grid_changes)
+        remembered(p, "Edit the plan", lambda: p.update(plan=plan.model_dump(), sections=[s.model_dump() for s in plan.sections], **grid_changes))
         return snapshot(p)
 
     @app.post("/api/projects/{pid}/build")
@@ -216,14 +248,16 @@ def create_app(
         except LicenceError as e:
             raise HTTPException(403, str(e)) from None
 
-        def run(progress: Any) -> list[dict[str, Any]]:
-            if body.method == "fallback":
-                built = builder.build_fallback(plan, cover_strength=body.cover_strength, base_seed=body.seed, progress=progress)
-            else:
-                built = builder.build_layered(plan, seed_option=body.seed_option, base_seed=body.seed, progress=progress)
-            return [b.__dict__ for b in built]
-
         title = "Build stems (fallback)" if body.method == "fallback" else "Build stems"
+
+        def run(progress: Any) -> list[dict[str, Any]]:
+            def go() -> list[Any]:
+                if body.method == "fallback":
+                    return builder.build_fallback(plan, cover_strength=body.cover_strength, base_seed=body.seed, progress=progress)
+                return builder.build_layered(plan, seed_option=body.seed_option, base_seed=body.seed, progress=progress)
+
+            return [b.__dict__ for b in remembered(p, title, go)]
+
         return queue.submit("build", run, project_id=pid, title=title).to_dict()
 
     # -- tracks --------------------------------------------------------------------
@@ -255,7 +289,11 @@ def create_app(
     @app.delete("/api/projects/{pid}/tracks/{tid}")
     def delete_track(pid: str, tid: str) -> dict[str, Any]:
         p = open_project(pid)
-        p.delete_track(tid)
+        try:
+            name = p.track(tid)["name"]
+        except KeyError:
+            raise HTTPException(404, "No such track") from None
+        remembered(p, f"Remove the track {name}", lambda: p.delete_track(tid))
         return snapshot(p)
 
     @app.post("/api/projects/{pid}/tracks/{tid}/upload")
@@ -267,7 +305,8 @@ def create_app(
         except Exception as e:  # noqa: BLE001
             raise HTTPException(400, f"Could not read that audio file: {e}") from None
         try:
-            p.add_take(tid, x, label=f"imported: {file.filename}")
+            name = p.track(tid)["name"]
+            remembered(p, f"Import audio to {name}", lambda: p.add_take(tid, x, label=f"imported: {file.filename}"))
         except KeyError:
             raise HTTPException(404, "No such track") from None
         return snapshot(p)
@@ -285,10 +324,76 @@ def create_app(
         except LicenceError as e:
             raise HTTPException(403, str(e)) from None
 
+        name = p.track(tid)["name"]
+
         def run(progress: Any) -> str:
-            return builder.regenerate(tid, prompt=body.prompt, seed=body.seed, progress=progress)
+            return remembered(p, f"New take of {name}", lambda: builder.regenerate(tid, prompt=body.prompt, seed=body.seed, progress=progress))
 
         return queue.submit("regenerate", run, project_id=pid, title="Make a new take").to_dict()
+
+    @app.post("/api/projects/{pid}/tracks/{tid}/retake")
+    def retake(pid: str, tid: str, body: RetakeRequest) -> dict[str, Any]:
+        """Change only some bars of a track's active take (ACE-Step repaint, spliced back)."""
+        p = open_project(pid)
+        try:
+            track = p.track(tid)
+        except KeyError:
+            raise HTTPException(404, "No such track") from None
+        bars = p.grid().bars
+        if not (body.start_bar < body.end_bar <= bars):
+            raise HTTPException(400, f"Choose bars inside the song: 1 to {bars}")
+        if not track["active_take_id"]:
+            raise HTTPException(400, "This track has no audio yet, so there are no bars to change")
+        builder = StemBuilder(p, model, registry)
+        try:
+            builder._check("repaint")
+        except LicenceError as e:
+            raise HTTPException(403, str(e)) from None
+        span = f"bars {body.start_bar + 1}-{body.end_bar}" if body.end_bar - body.start_bar > 1 else f"bar {body.start_bar + 1}"
+        label = f"Retake {span} of {track['name']}"
+
+        def run(progress: Any) -> str:
+            return remembered(
+                p,
+                label,
+                lambda: builder.retake_bars(tid, body.start_bar, body.end_bar, prompt=body.prompt, seed=body.seed, progress=progress),
+            )
+
+        return queue.submit("retake", run, project_id=pid, title=label).to_dict()
+
+    @app.post("/api/projects/{pid}/tracks/{tid}/comp")
+    def comp(pid: str, tid: str, body: CompRequest) -> dict[str, Any]:
+        """Save a comp: one take made from the chosen take for each bar."""
+        p = open_project(pid)
+        try:
+            name = p.track(tid)["name"]
+        except KeyError:
+            raise HTTPException(404, "No such track") from None
+        try:
+            remembered(
+                p,
+                f"Comp of {name}",
+                lambda: comp_takes(p, tid, body.bar_takes, crossfade_ms=body.crossfade_ms, match_loudness=body.match_loudness),
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        return snapshot(p)
+
+    # -- going back ----------------------------------------------------------------
+    @app.get("/api/projects/{pid}/history")
+    def history(pid: str) -> list[dict[str, Any]]:
+        return open_project(pid).history()
+
+    @app.post("/api/projects/{pid}/history/{hid}/restore")
+    def restore(pid: str, hid: str) -> dict[str, Any]:
+        p = open_project(pid)
+        if busy(pid):
+            raise HTTPException(409, "Wait for this project's jobs to finish before going back")
+        try:
+            p.restore(hid)
+        except KeyError:
+            raise HTTPException(404, "No such saved state") from None
+        return snapshot(p)
 
     # -- audio ---------------------------------------------------------------------
     @app.get("/api/projects/{pid}/audio/{h}")

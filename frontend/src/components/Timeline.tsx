@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, Snapshot, Take, Track } from "../api";
+import { barAt, BarRange, barRange, describeBars } from "../takes";
 import { secondsPerBar, songSeconds } from "../timing";
+import { CompPanel } from "./CompPanel";
 import { Waveform } from "./Waveform";
 
 const HEADER_W = 300;
@@ -25,13 +27,14 @@ const COLOURS: Record<string, string> = {
 interface Props {
   snap: Snapshot;
   position: number;
+  matchLoudness: boolean;
   onSeek: (seconds: number) => void;
   onChange: (snap: Snapshot) => void;
   onError: (msg: string) => void;
   onJob: () => void;
 }
 
-export function Timeline({ snap, position, onSeek, onChange, onError, onJob }: Props) {
+export function Timeline({ snap, position, matchLoudness, onSeek, onChange, onError, onJob }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
   useEffect(() => {
@@ -80,12 +83,13 @@ export function Timeline({ snap, position, onSeek, onChange, onError, onJob }: P
           width={width}
           barPx={barPx}
           bars={p.bars}
+          matchLoudness={matchLoudness}
           onChange={onChange}
           onError={onError}
           onJob={onJob}
         />
       ))}
-      <div className="playhead" style={{ left: HEADER_W + position * pxPerSec, height: 28 + snap.tracks.length * ROW_H }} />
+      <div className="playhead" style={{ left: HEADER_W + position * pxPerSec }} />
     </div>
   );
 }
@@ -96,17 +100,35 @@ interface RowProps {
   width: number;
   barPx: number;
   bars: number;
+  matchLoudness: boolean;
   onChange: (snap: Snapshot) => void;
   onError: (msg: string) => void;
   onJob: () => void;
 }
 
-function TrackRow({ projectId, track, width, barPx, bars, onChange, onError, onJob }: RowProps) {
+function TrackRow({ projectId, track, width, barPx, bars, matchLoudness, onChange, onError, onJob }: RowProps) {
   const active = track.takes.find((tk) => tk.id === track.active_take_id) ?? null;
   const [peaks, setPeaks] = useState<number[] | null>(null);
   const [showTake, setShowTake] = useState(false);
   const [prompt, setPrompt] = useState("");
+  const [sel, setSel] = useState<BarRange | null>(null);
+  const [anchor, setAnchor] = useState<number | null>(null);
+  const [comping, setComping] = useState(false);
+  const [retakeFrom, setRetakeFrom] = useState(1);
+  const [retakeTo, setRetakeTo] = useState(Math.min(bars, 2));
   const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const stop = () => setAnchor(null);
+    window.addEventListener("pointerup", stop);
+    return () => window.removeEventListener("pointerup", stop);
+  }, []);
+  useEffect(() => {
+    if (sel) {
+      setRetakeFrom(sel.start + 1);
+      setRetakeTo(sel.end);
+    }
+  }, [sel]);
 
   useEffect(() => {
     let live = true;
@@ -119,8 +141,21 @@ function TrackRow({ projectId, track, width, barPx, bars, onChange, onError, onJ
 
   const patch = (p: Parameters<typeof api.patchTrack>[2]) => api.patchTrack(projectId, track.id, p).then(onChange).catch((e) => onError(String(e.message ?? e)));
   const canGenerate = track.role !== "mix" && track.takes.some((tk) => tk.recipe);
+  const canRetake = track.role !== "mix" && Boolean(active);
+  const colour = COLOURS[track.role] ?? "#aaa";
+  const laneBar = (e: React.PointerEvent<HTMLDivElement>) => barAt(e.clientX - e.currentTarget.getBoundingClientRect().left, barPx, bars);
+  const retake = (r: BarRange, text: string) =>
+    api
+      .retake(projectId, track.id, r.start, r.end, text.trim() || null, null)
+      .then(() => {
+        onJob();
+        setSel(null);
+        setShowTake(false);
+      })
+      .catch((err) => onError(String(err.message ?? err)));
 
   return (
+    <>
     <div className="track-row" style={{ height: ROW_H }}>
       <div className="track-head">
         <div className="track-title">
@@ -172,13 +207,18 @@ function TrackRow({ projectId, track, width, barPx, bars, onChange, onError, onJ
               ))}
             </select>
           )}
+          {track.takes.length > 1 && (
+            <button className={comping ? "toggle on solo" : "toggle"} onClick={() => setComping((v) => !v)} title="Show the takes below each other and pick the best bars of each">
+              Comp
+            </button>
+          )}
           <button onClick={() => setShowTake((v) => !v)} title="Recipe and new take">
             ⋯
           </button>
         </div>
         {showTake && (
           <div className="take-pop">
-            {active ? <RecipeView take={active} /> : <p className="muted">No audio on this track yet.</p>}
+            {active ? <RecipeView take={active} takes={track.takes} /> : <p className="muted">No audio on this track yet.</p>}
             {canGenerate && (
               <form
                 onSubmit={(e) => {
@@ -194,6 +234,22 @@ function TrackRow({ projectId, track, width, barPx, bars, onChange, onError, onJ
               >
                 <input value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Describe a new take (blank keeps the prompt)" />
                 <button type="submit">New take</button>
+              </form>
+            )}
+            {canRetake && (
+              <form
+                className="retake"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  retake(barRange(retakeFrom - 1, retakeTo - 1, bars), prompt);
+                }}
+                title="Make a new take that changes only these bars. Drag across the track's lane to choose them."
+              >
+                <span className="muted small">Change bars</span>
+                <input type="number" min={1} max={bars} value={retakeFrom} onChange={(e) => setRetakeFrom(Number(e.target.value))} />
+                <span className="muted small">to</span>
+                <input type="number" min={1} max={bars} value={retakeTo} onChange={(e) => setRetakeTo(Number(e.target.value))} />
+                <button type="submit">Retake bars</button>
               </form>
             )}
             <div className="row">
@@ -222,17 +278,74 @@ function TrackRow({ projectId, track, width, barPx, bars, onChange, onError, onJ
           </div>
         )}
       </div>
-      <div className="lane" style={{ width }}>
+      <div
+        className="lane"
+        style={{ width }}
+        title={canRetake ? "Drag across bars to change only those bars" : undefined}
+        onPointerDown={(e) => {
+          if (!canRetake || (e.target as HTMLElement).closest("button")) return;
+          const b = laneBar(e);
+          setAnchor(b);
+          setSel(barRange(b, b, bars));
+        }}
+        onPointerMove={(e) => {
+          if (anchor !== null) setSel(barRange(anchor, laneBar(e), bars));
+        }}
+      >
         {Array.from({ length: bars }, (_, i) => (
           <div key={i} className="grid-line" style={{ left: i * barPx }} />
         ))}
-        <Waveform peaks={peaks} width={width} height={ROW_H - 8} colour={COLOURS[track.role] ?? "#aaa"} dim={Boolean(track.mute)} />
+        <Waveform peaks={peaks} width={width} height={ROW_H - 8} colour={colour} dim={Boolean(track.mute)} />
+        {sel && (
+          <div className="bar-sel" style={{ left: sel.start * barPx, width: (sel.end - sel.start) * barPx }}>
+            {anchor === null && (
+              <div className="bar-sel-tools">
+                <button onClick={() => retake(sel, prompt)} title="New take that changes only these bars (blank prompt keeps the stem's prompt)">
+                  Retake {describeBars(sel)}
+                </button>
+                <button onClick={() => setSel(null)} title="Clear the selection">
+                  ×
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
+    {comping && (
+      <CompPanel
+        projectId={projectId}
+        track={track}
+        bars={bars}
+        width={width}
+        barPx={barPx}
+        headerWidth={HEADER_W}
+        colour={colour}
+        matchLoudness={matchLoudness}
+        onChange={onChange}
+        onError={onError}
+        onClose={() => setComping(false)}
+      />
+    )}
+    </>
   );
 }
 
-function RecipeView({ take }: { take: Take }) {
+interface CompSegment {
+  take_id: string;
+  start_bar: number;
+  end_bar: number;
+}
+
+function compSummary(segments: CompSegment[], takes: Take[]): string {
+  const name = (id: string) => {
+    const i = takes.findIndex((t) => t.id === id);
+    return i >= 0 ? `take ${i + 1}` : "an older take";
+  };
+  return segments.map((s) => `${describeBars({ start: s.start_bar, end: s.end_bar })} from ${name(s.take_id)}`).join(", ");
+}
+
+function RecipeView({ take, takes }: { take: Take; takes: Take[] }) {
   const r = take.recipe;
   if (!r) return <p className="muted">{take.label || "Imported audio"} (no recipe)</p>;
   const listens = (r.settings["listens_to"] as string[] | undefined) ?? [];
@@ -250,6 +363,18 @@ function RecipeView({ take }: { take: Take }) {
       <dd>{r.seed ?? "random"}</dd>
       <dt>Listened to</dt>
       <dd>{listens.length ? listens.join(", ") : "nothing"}</dd>
+      {r.method === "bar_retake" && r.bar_start !== null && r.bar_end !== null && (
+        <>
+          <dt>Changed</dt>
+          <dd>{describeBars({ start: r.bar_start, end: r.bar_end })}, the rest kept from the take before</dd>
+        </>
+      )}
+      {r.task === "comp" && Array.isArray(r.settings["segments"]) && (
+        <>
+          <dt>Made from</dt>
+          <dd>{compSummary(r.settings["segments"] as CompSegment[], takes)}</dd>
+        </>
+      )}
       {r.lyrics && (
         <>
           <dt>Lyrics</dt>

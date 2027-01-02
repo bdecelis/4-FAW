@@ -70,6 +70,8 @@ export interface Recipe {
   lyrics: string;
   seed: number | null;
   settings: Record<string, unknown>;
+  bar_start: number | null;
+  bar_end: number | null;
   context_take_ids: string[];
   created_at: number;
 }
@@ -85,6 +87,10 @@ export interface Take {
   created_at: number;
   recipe: Recipe | null;
   stale: boolean;
+  /** Integrated loudness in LUFS; null when the take is silent. */
+  loudness_lufs: number | null;
+  /** Gain in dB that brings this take to the loudness of the track's first take. */
+  match_db: number;
 }
 
 export interface Track {
@@ -98,6 +104,13 @@ export interface Track {
   solo: number;
   active_take_id: string | null;
   takes: Take[];
+  reference_lufs: number | null;
+}
+
+export interface HistoryEntry {
+  id: string;
+  label: string;
+  created_at: number;
 }
 
 export interface Snapshot {
@@ -183,6 +196,12 @@ export const api = {
   },
   regenerate: (id: string, tid: string, prompt: string | null, seed: number | null) =>
     call<Job>("POST", `/api/projects/${id}/tracks/${tid}/regenerate`, { prompt, seed }),
+  retake: (id: string, tid: string, startBar: number, endBar: number, prompt: string | null, seed: number | null) =>
+    call<Job>("POST", `/api/projects/${id}/tracks/${tid}/retake`, { start_bar: startBar, end_bar: endBar, prompt, seed }),
+  comp: (id: string, tid: string, barTakes: string[], matchLoudness: boolean) =>
+    call<Snapshot>("POST", `/api/projects/${id}/tracks/${tid}/comp`, { bar_takes: barTakes, match_loudness: matchLoudness }),
+  history: (id: string) => call<HistoryEntry[]>("GET", `/api/projects/${id}/history`),
+  restore: (id: string, hid: string) => call<Snapshot>("POST", `/api/projects/${id}/history/${hid}/restore`),
   peaks: (id: string, hash: string) => call<number[]>("GET", `/api/projects/${id}/audio/${hash}/peaks`),
   audioUrl: (id: string, hash: string) => `/api/projects/${id}/audio/${hash}`,
   jobs: () => call<Job[]>("GET", "/api/jobs"),

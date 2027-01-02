@@ -5,6 +5,9 @@
         audio/<sha256>.wav
 
 Takes and recipes are never changed after they are written; a new version is a new row.
+Because of that, the song's state at any moment is just the project row and the track rows
+(which take each track plays, its gain and so on). The history table keeps that state from
+before each request, so the song can go back to it.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from typing import Any, Iterator
 import numpy as np
 
 from . import audio as au
+from . import loudness as ld
 from .registry import MODES
 
 SCHEMA = """
@@ -98,6 +102,27 @@ CREATE TABLE IF NOT EXISTS clip (
 """
 
 
+# Tables added after the first release. Created on first use, so older projects gain them.
+EXTRA_SCHEMA = """
+CREATE TABLE IF NOT EXISTS audio_loudness (
+    hash TEXT PRIMARY KEY,
+    lufs REAL
+);
+CREATE TABLE IF NOT EXISTS history (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    state TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+"""
+
+HISTORY_KEEP = 50
+# Project fields that going back restores. The licence mode is left alone on purpose: going
+# back must never switch a commercial project to experimental.
+HISTORY_PROJECT_FIELDS = ("bpm", "beats_per_bar", "key", "bars", "sections", "plan")
+TRACK_FIELDS = ("id", "name", "role", "position", "gain", "pan", "mute", "solo", "active_take_id", "created_at")
+
+
 def _id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
@@ -148,6 +173,7 @@ class Project:
         self.audio_dir = folder / "audio"
         self.db_path = folder / "project.sqlite"
         self._lock = threading.RLock()
+        self._extra_ready = False
 
     # -- low level -----------------------------------------------------------------
     @contextmanager
@@ -156,6 +182,9 @@ class Project:
             conn = sqlite3.connect(self.db_path)
             conn.row_factory = sqlite3.Row
             try:
+                if not self._extra_ready:
+                    conn.executescript(EXTRA_SCHEMA)
+                    self._extra_ready = True
                 yield conn
                 conn.commit()
             finally:
@@ -208,7 +237,21 @@ class Project:
                     "INSERT INTO audio_file VALUES (?, ?, ?, ?, ?, ?)",
                     (h, sr, 2, len(x), json.dumps(au.peaks(x)), time.time()),
                 )
+            if c.execute("SELECT 1 FROM audio_loudness WHERE hash = ?", (h,)).fetchone() is None:
+                c.execute("INSERT INTO audio_loudness VALUES (?, ?)", (h, ld.integrated_lufs(x, sr)))
         return h
+
+    def loudness(self, h: str) -> float | None:
+        """Integrated loudness (LUFS) of stored audio, measured once and cached. None = silent."""
+        with self.db() as c:
+            row = c.execute("SELECT lufs FROM audio_loudness WHERE hash = ?", (h,)).fetchone()
+        if row is not None:
+            return row["lufs"]
+        path = self.audio_path(h)
+        value = ld.integrated_lufs(au.read_audio(path, self.grid().sample_rate), self.grid().sample_rate) if path.exists() else None
+        with self.db() as c:
+            c.execute("INSERT OR REPLACE INTO audio_loudness VALUES (?, ?)", (h, value))
+        return value
 
     def audio_path(self, h: str) -> Path:
         if not re.fullmatch(r"[0-9a-f]{64}", h):
@@ -373,13 +416,77 @@ class Project:
                 out[tid] = old
         return out
 
+    def take_model_ids(self, take_id: str) -> list[str]:
+        """Models that made the sound of a take. A comp or a bar retake also carries the models
+        of the takes it was cut from, so the licence audit sees them."""
+        tk = self.take(take_id)
+        if not tk["recipe_id"]:
+            return []
+        rec = self.recipe(tk["recipe_id"])
+        ids = [rec["model_id"], *rec["settings"].get("source_model_ids", [])]
+        return list(dict.fromkeys(ids))
+
     def model_ids_in_use(self) -> list[str]:
+        ids: list[str] = []
+        for t in self.tracks():
+            if t["active_take_id"]:
+                ids.extend(self.take_model_ids(t["active_take_id"]))
+        return list(dict.fromkeys(ids))
+
+    # -- history ("go back") ------------------------------------------------------
+    def state(self) -> dict[str, Any]:
+        """The song as it is now: grid, plan and the track rows. Takes never change, so this
+        is all that going back needs."""
+        info = self.info()
+        return {"project": {k: info[k] for k in HISTORY_PROJECT_FIELDS}, "tracks": [{k: t[k] for k in TRACK_FIELDS} for t in self.tracks()]}
+
+    def save_state(self, label: str) -> str:
+        """Keep the song's state from before a request. Only the newest HISTORY_KEEP stay."""
+        hid = _id("hist")
         with self.db() as c:
-            rows = c.execute(
-                "SELECT DISTINCT r.model_id FROM take t JOIN recipe r ON t.recipe_id = r.id "
-                "JOIN track k ON k.active_take_id = t.id"
+            c.execute("INSERT INTO history VALUES (?, ?, ?, ?)", (hid, label[:120], json.dumps(self.state()), time.time()))
+            old = c.execute(
+                "SELECT id FROM history ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?", (HISTORY_KEEP,)
             ).fetchall()
-        return [r[0] for r in rows]
+            c.executemany("DELETE FROM history WHERE id = ?", [(r["id"],) for r in old])
+        return hid
+
+    def drop_state_if_unchanged(self, history_id: str) -> bool:
+        """Remove a saved state when the request changed nothing (it failed, say)."""
+        with self.db() as c:
+            row = c.execute("SELECT state FROM history WHERE id = ?", (history_id,)).fetchone()
+        if row is None or json.loads(row["state"]) != json.loads(json.dumps(self.state())):
+            return False
+        with self.db() as c:
+            c.execute("DELETE FROM history WHERE id = ?", (history_id,))
+        return True
+
+    def history(self) -> list[dict[str, Any]]:
+        """Saved states, newest first, without their contents."""
+        with self.db() as c:
+            rows = c.execute("SELECT id, label, created_at FROM history ORDER BY created_at DESC, rowid DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def restore(self, history_id: str) -> str:
+        """Put the song back as it was in a saved state. The state just before going back is
+        saved first, so going back can itself be undone. Returns that new state's id."""
+        with self.db() as c:
+            row = c.execute("SELECT label, state FROM history WHERE id = ?", (history_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"No saved state {history_id}")
+        state = json.loads(row["state"])
+        undo_id = self.save_state(f"Before going back ({row['label']})")
+        project = state["project"]
+        self.update(**{k: project[k] for k in HISTORY_PROJECT_FIELDS if k in project})
+        with self.db() as c:
+            c.execute("DELETE FROM track")
+            for t in state["tracks"]:
+                cols = [k for k in TRACK_FIELDS if k in t]
+                c.execute(
+                    f"INSERT INTO track ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+                    [t[k] for k in cols],
+                )
+        return undo_id
 
     def snapshot(self) -> dict[str, Any]:
         """Everything the UI needs to draw the project."""
@@ -388,10 +495,18 @@ class Project:
         tracks = []
         for t in self.tracks():
             takes = []
+            reference: float | None = None
             for tk in self.takes(t["id"]):
                 rec = self.recipe(tk["recipe_id"]) if tk["recipe_id"] else None
-                takes.append({**tk, "recipe": rec, "stale": tk["id"] in stale})
-            tracks.append({**t, "takes": takes})
+                lufs = self.loudness(tk["audio_hash"])
+                if reference is None:
+                    reference = lufs
+                takes.append({**tk, "recipe": rec, "stale": tk["id"] in stale, "loudness_lufs": lufs})
+            # Matched loudness: the gain that brings each take to the track's first audible
+            # take, so switching takes while listening compares sound rather than level.
+            for tk in takes:
+                tk["match_db"] = ld.match_db(tk["loudness_lufs"], reference)
+            tracks.append({**t, "takes": takes, "reference_lufs": reference})
         return {"project": info, "tracks": tracks}
 
 

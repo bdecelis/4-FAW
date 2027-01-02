@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ACE_TRACKS, api, Health, Job, Mode, ProjectSummary, Snapshot, subscribeJobs } from "./api";
 import { engine, PlayableTrack } from "./audioEngine";
+import { HistoryPanel } from "./components/HistoryPanel";
 import { PlanPanel } from "./components/PlanPanel";
 import { JobsPanel, M1Panel } from "./components/Side";
 import { Timeline } from "./components/Timeline";
+import { matchGain } from "./takes";
 import { audibleTracks, formatPosition, songSeconds } from "./timing";
 
 export default function App() {
@@ -16,6 +18,8 @@ export default function App() {
   const [loop, setLoop] = useState(true);
   const [position, setPosition] = useState(0);
   const [creating, setCreating] = useState(false);
+  // Switch takes at matched loudness, so a comparison is about the sound, not the level.
+  const [matchLoudness, setMatchLoudness] = useState(() => localStorage.getItem("faw.matchLoudness") !== "off");
   const snapRef = useRef<Snapshot | null>(null);
   snapRef.current = snap;
 
@@ -64,9 +68,9 @@ export default function App() {
     if (!snap) return [];
     return snap.tracks.map((t) => {
       const tk = t.takes.find((k) => k.id === t.active_take_id);
-      return { id: t.id, url: tk ? api.audioUrl(snap.project.id, tk.audio_hash) : null, gain: t.gain, pan: t.pan };
+      return { id: t.id, url: tk ? api.audioUrl(snap.project.id, tk.audio_hash) : null, gain: t.gain * matchGain(tk, matchLoudness), pan: t.pan };
     });
-  }, [snap]);
+  }, [snap, matchLoudness]);
   const audible = useMemo(() => (snap ? audibleTracks(snap.tracks) : new Set<string>()), [snap]);
   const total = snap ? songSeconds(snap.project) : 0;
 
@@ -204,6 +208,17 @@ export default function App() {
                   />{" "}
                   Loop
                 </label>
+                <label title="Play every take at the loudness of its track's first take, so switching takes compares the sound rather than the level">
+                  <input
+                    type="checkbox"
+                    checked={matchLoudness}
+                    onChange={(e) => {
+                      setMatchLoudness(e.target.checked);
+                      localStorage.setItem("faw.matchLoudness", e.target.checked ? "on" : "off");
+                    }}
+                  />{" "}
+                  Match take loudness
+                </label>
                 <span className="position">{formatPosition(position, snap.project)}</span>
                 <span className="muted">
                   {position.toFixed(2)}s / {total.toFixed(2)}s
@@ -226,7 +241,7 @@ export default function App() {
                 </div>
               )}
               <PlanPanel snap={snap} busy={busy} onChange={setSnap} onError={err} onJob={() => {}} />
-              <Timeline snap={snap} position={position} onSeek={seek} onChange={setSnap} onError={err} onJob={() => {}} />
+              <Timeline snap={snap} position={position} matchLoudness={matchLoudness} onSeek={seek} onChange={setSnap} onError={err} onJob={() => {}} />
               <AddTrack projectId={snap.project.id} onChange={setSnap} onError={err} />
             </>
           ) : (
@@ -235,6 +250,7 @@ export default function App() {
         </div>
         <aside className="side">
           <JobsPanel jobs={jobs} />
+          {snap && <HistoryPanel snap={snap} busy={jobs.some((j) => j.project_id === snap.project.id && (j.status === "running" || j.status === "queued"))} onChange={setSnap} onError={err} />}
           <M1Panel jobs={jobs} projects={projects} onOpen={openProject} onError={err} />
         </aside>
       </div>
